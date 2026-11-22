@@ -3,11 +3,14 @@ B1 (đa nhiệm, mục 6): thêm đầu nhị phân và đầu 5 lớp, gọi mo
 B2 (nhánh CNN, mục 6): EfficientNet chạy song song, hợp nhất với Swin ở 4 tỉ lệ.
 B3 (nhánh biên, mục 6): đầu dự đoán biên vùng giả trên đặc trưng 1/4 của decoder,
 gọi model(x, with_edge=True); logits biên đứng cuối bộ kết quả.
-B4 (nhánh tần số, mục 6): bộ lọc SRM cố định + CNN nhỏ, hợp nhất với Swin ở 1/4 và 1/8."""
+B4 (nhánh tần số, mục 6): bộ lọc SRM cố định + CNN nhỏ, hợp nhất với Swin ở 1/4 và 1/8.
+Nhánh miệng (b1_mouth): CNN nhỏ nhìn vùng miệng, logit giả của nó cộng vào logit đầu nhị phân.
+Ảnh vào khi đó có 6 kênh: 3 kênh mặt + 3 kênh vùng miệng 224 (dataset.FaceSegDataset)."""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+MOUTH_SIZE = 128   # cạnh ảnh vùng miệng vào nhánh miệng
 N_CLASSES = 5   # Real, Deepfakes, Face2Face, FaceSwap, NeuralTextures (= 5 phần tử đầu METHODS)
 
 
@@ -71,7 +74,7 @@ class SwinUperNet(nn.Module):
 
     def __init__(self, name='openmmlab/upernet-swin-tiny', pretrained=True,
                  multitask=False, cnn_branch=None, edge_head=False, freq_branch=None,
-                 cls_pool='gap'):
+                 cls_pool='gap', mouth_branch=None):
         super().__init__()
         from transformers import UperNetConfig, UperNetForSemanticSegmentation
         # bỏ đầu phụ (auxiliary head) của ADE20K: kế hoạch chỉ dùng L_seg trên đầu chính
@@ -106,6 +109,11 @@ class SwinUperNet(nn.Module):
             self.cls_norm = nn.LayerNorm(dim) if cls_pool == 'mask' else nn.Identity()
             self.bin_head = nn.Linear(dim, 1)
             self.cls_head = nn.Linear(dim, N_CLASSES)
+        self.mouth = None
+        if mouth_branch:   # khởi tạo từ src/mouth_model.py (runs/mouth/best.pt) qua checkpoint `init`
+            import timm
+            assert multitask, 'nhánh miệng cộng vào đầu nhị phân: cần multitask'
+            self.mouth = timm.create_model(mouth_branch, pretrained=pretrained, num_classes=1)
         self.edge_head = None
         if edge_head:
             ch = self.net.decode_head.channels
@@ -114,6 +122,10 @@ class SwinUperNet(nn.Module):
                 nn.ReLU(inplace=True), nn.Conv2d(64, 1, 1))
 
     def forward(self, x, with_cls=False, with_edge=False):
+        if self.mouth is not None:
+            # vùng miệng 224 → 128 như lúc train mô hình miệng (src/mouth_model.py)
+            mouth = F.interpolate(x[:, 3:], size=MOUTH_SIZE, mode='area')
+            x = x[:, :3]
         # như UperNetForSemanticSegmentation.forward, giữ lại đặc trưng encoder cho 2 đầu
         feats = self.net.backbone.forward_with_filtered_kwargs(x).feature_maps
         if self.cnn is not None:
@@ -138,7 +150,10 @@ class SwinUperNet(nn.Module):
                     w = F.adaptive_avg_pool2d(m, f.shape[2:])
                     parts += [f.mean((2, 3)), (f * w).sum((2, 3)) / (w.sum((2, 3)) + 1e-4)]
                 pooled = self.cls_norm(torch.cat(parts, 1))
-            out +=[self.bin_head(pooled)[:, 0], self.cls_head(pooled)]
+            logit = self.bin_head(pooled)[:, 0]
+            if self.mouth is not None:
+                logit = logit + self.mouth(mouth)[:, 0]
+            out += [logit, self.cls_head(pooled)]
         if with_edge:
             hook.remove()
             out.append(F.interpolate(self.edge_head(dec['feat']), size=x.shape[2:],
@@ -147,8 +162,8 @@ class SwinUperNet(nn.Module):
 
 
 def build_model(arch, encoder=None, pretrained=True, multitask=False, cnn_branch=None,
-                edge_head=False, freq_branch=None, cls_pool='gap'):
+                edge_head=False, freq_branch=None, cls_pool='gap', mouth_branch=None):
     if arch == 'swin_upernet':
         return SwinUperNet(encoder, pretrained, multitask, cnn_branch, edge_head, freq_branch,
-                           cls_pool)
+                           cls_pool, mouth_branch)
     raise ValueError('unknown arch: ' + arch)

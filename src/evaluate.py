@@ -13,7 +13,7 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from dataset import FaceSegDataset, eval_transform, split_sources
+from dataset import FaceSegDataset, eval_transform, mouth_boxes, split_sources
 from metrics import SegMetrics, cls_metrics, format_cls, format_table
 from models import build_model
 
@@ -55,7 +55,7 @@ def run_eval(model, loader, device, threshold=0.5, max_batches=None,
 def eval_loader(cfg, split, fraction=1.0, degrade=None):
     ds = FaceSegDataset(split_sources(cfg, split), None,
                         eval_transform(cfg['image_size'], degrade=degrade),
-                        fraction=fraction)
+                        fraction=fraction, mouth=mouth_boxes(cfg))
     return DataLoader(ds, batch_size=cfg['batch_size'] * 2, shuffle=False,
                       num_workers=cfg['num_workers'], pin_memory=True,
                       persistent_workers=cfg['num_workers'] > 0)
@@ -69,6 +69,8 @@ def load_checkpoint(path, compression='c23', device=None):
         # checkpoint train ở máy khác (Kaggle): dùng dữ liệu ở máy này
         cfg = dict(cfg, data_root=cfg.get('home_data_root', 'data/faces'),
                    index_dir=cfg.get('home_index_dir', 'data/index'), num_workers=6)
+    if cfg.get('mouth_boxes') and not os.path.isfile(cfg['mouth_boxes']):
+        cfg = dict(cfg, mouth_boxes=cfg['home_mouth_boxes'])
     if compression != 'c23':   # vd data/faces → data/faces_c40, data/index_b → data/index_b_c40
         cfg = dict(cfg, data_root=cfg['data_root'] + '_' + compression,
                    index_dir=cfg['index_dir'] + '_' + compression)
@@ -79,7 +81,8 @@ def load_checkpoint(path, compression='c23', device=None):
                         cnn_branch=cfg.get('cnn_branch'),
                         edge_head=cfg.get('edge_weight', 0) > 0,
                         freq_branch=cfg.get('freq_branch'),
-                        cls_pool=cfg.get('cls_pool', 'gap'))
+                        cls_pool=cfg.get('cls_pool', 'gap'),
+                        mouth_branch=cfg.get('mouth_branch'))
     model.load_state_dict(ckpt['model'])
     return model.to(device).eval(), cfg, ckpt, device
 

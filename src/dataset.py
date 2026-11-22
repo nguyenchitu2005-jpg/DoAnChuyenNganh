@@ -116,8 +116,42 @@ def split_sources(cfg, split):
     return sources
 
 
+MOUTH_CANVAS = 224   # vùng miệng cắt ở 224, nhánh miệng (models.py) thu về 128
+_mouth_cache = {}
+
+
+def mouth_boxes(cfg, train=False):
+    """(khung miệng theo tên ảnh, khung mặc định, transform) nếu config có `mouth_boxes`
+    (csv frame,x,y,s theo pixel ảnh mặt 224, src/mouth_model.py export), không thì None."""
+    path = cfg.get('mouth_boxes')
+    if not path:
+        return None
+    if path not in _mouth_cache:
+        with open(path, newline='', encoding='utf-8') as f:
+            boxes = {r['frame']: (int(r['x']), int(r['y']), int(r['s'])) for r in csv.DictReader(f)}
+        # ảnh không có trong csv (vd video ngoài bộ dữ liệu): khung miệng trung vị
+        _mouth_cache[path] = boxes, tuple(int(v) for v in np.median(list(boxes.values()), 0))
+    aug = [A.HorizontalFlip(p=0.5),
+           A.OneOf([A.ImageCompression(quality_range=(40, 100)), A.GaussianBlur(blur_limit=(3, 5)),
+                    A.GaussNoise(std_range=(0.02, 0.08))], p=0.5),
+           A.RandomBrightnessContrast(p=0.3)] if train else []
+    return _mouth_cache[path] + (A.Compose(aug + _to_tensor(True)),)
+
+
+def cut_mouth(image, box):
+    """Cắt ô vuông (x, y, cạnh) rồi phóng về MOUTH_CANVAS; phần ra ngoài ảnh tô đen."""
+    x, y, s = box
+    h, w = image.shape[:2]
+    pad = max(0, -x, -y, x + s - w, y + s - h)
+    if pad:
+        image = cv2.copyMakeBorder(image, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+    crop = image[y + pad:y + pad + s, x + pad:x + pad + s]
+    return cv2.resize(crop, (MOUTH_CANVAS, MOUTH_CANVAS), interpolation=cv2.INTER_CUBIC)
+
+
 class FaceSegDataset(Dataset):
     """Mỗi mẫu: ảnh (3,H,W), mask (1,H,W) 0/1, nhãn thật/giả, chỉ số phương pháp.
+    `mouth` (từ mouth_boxes): ảnh có thêm 3 kênh vùng miệng (6,H,W), cho mô hình có nhánh miệng.
 
     Frame thật không có file mask: dùng mask đen toàn bộ.
     `csv_path` là một file csv (ảnh trong `root`), hoặc danh sách (csv, thư mục ảnh) của
@@ -128,7 +162,7 @@ class FaceSegDataset(Dataset):
     biến nó thành ảnh giả tự ghép (`self_blend`), nhãn giả, phương pháp 'SBI'.
     """
 
-    def __init__(self, csv_path, root, transform, fraction=1.0, seed=0, sbi_prob=0.0):
+    def __init__(self, csv_path, root, transform, fraction=1.0, seed=0, sbi_prob=0.0, mouth=None):
         sources = csv_path if isinstance(csv_path, list) else [(csv_path, root)]
         rows, src = [], []
         for k, (path, _) in enumerate(sources):
@@ -150,6 +184,7 @@ class FaceSegDataset(Dataset):
         self.root = self.roots[0]
         self.transform = transform
         self.sbi_prob = sbi_prob
+        self.mouth = mouth
 
     def __len__(self):
         return len(self.rows)
@@ -174,7 +209,11 @@ class FaceSegDataset(Dataset):
         else:
             mask = np.zeros(image.shape[:2], np.uint8)
         out = self.transform(image=image, mask=mask)
-        return out['image'], out['mask'][None].float(), label, method
+        x = out['image']
+        if self.mouth:
+            boxes, default, tf = self.mouth
+            x = torch.cat([x, tf(image=cut_mouth(image, boxes.get(frame, default)))['image']])
+        return x, out['mask'][None].float(), label, method
 
 
 def balanced_sampler(dataset, num_samples=None, seed=0, method_weights=None):

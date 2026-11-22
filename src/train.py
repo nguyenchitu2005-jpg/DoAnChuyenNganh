@@ -30,7 +30,8 @@ from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
-from dataset import METHODS, FaceSegDataset, balanced_sampler, split_sources, train_transform
+from dataset import (METHODS, FaceSegDataset, balanced_sampler, mouth_boxes, split_sources,
+                     train_transform)
 from evaluate import eval_loader, run_eval
 from metrics import format_cls, format_table
 from models import build_model
@@ -44,8 +45,10 @@ def load_config(args):
     # thư mục ở máy nhà, để evaluate.py tìm lại dữ liệu khi checkpoint train ở Kaggle (/tmp/faces)
     cfg.setdefault('home_data_root', cfg['data_root'])
     cfg.setdefault('home_index_dir', cfg['index_dir'])
+    if cfg.get('mouth_boxes'):
+        cfg.setdefault('home_mouth_boxes', cfg['mouth_boxes'])
     for key in ('epochs', 'batch_size', 'lr', 'name', 'data_root', 'index_dir',
-                'num_workers', 'init'):
+                'num_workers', 'init', 'mouth_boxes'):
         if getattr(args, key) is not None:
             cfg[key] = getattr(args, key)
     cfg['fraction'] = args.fraction
@@ -74,6 +77,8 @@ def main():
     parser.add_argument('--index-dir', dest='index_dir')
     parser.add_argument('--num-workers', dest='num_workers', type=int)
     parser.add_argument('--runs-dir', default='runs')
+    parser.add_argument('--mouth-boxes', dest='mouth_boxes',
+                        help='csv khung miệng (thay cho `mouth_boxes` trong config, vd trên Kaggle).')
     parser.add_argument('--init', help='Checkpoint khởi tạo để fine-tune (thay cho `init` trong config, '
                         'vd đường dẫn trong /kaggle/input).')
     parser.add_argument('--resume', action='store_true',
@@ -94,7 +99,8 @@ def main():
     train_ds = FaceSegDataset(split_sources(cfg, 'train'), None,
                               train_transform(cfg['image_size']),
                               fraction=cfg['fraction'], seed=cfg['seed'],
-                              sbi_prob=cfg.get('sbi_prob', 0.0))
+                              sbi_prob=cfg.get('sbi_prob', 0.0),
+                              mouth=mouth_boxes(cfg, train=True))
     per_epoch = cfg.get('samples_per_epoch')
     if per_epoch:   # chạy thử với --fraction thì epoch cũng ngắn theo
         per_epoch = max(1, round(per_epoch * cfg['fraction']))
@@ -114,7 +120,8 @@ def main():
     model = build_model(cfg['arch'], cfg['encoder'], multitask=multitask,
                         cnn_branch=cfg.get('cnn_branch'), edge_head=edge_weight > 0,
                         freq_branch=cfg.get('freq_branch'),
-                        cls_pool=cfg.get('cls_pool', 'gap')).to(device)
+                        cls_pool=cfg.get('cls_pool', 'gap'),
+                        mouth_branch=cfg.get('mouth_branch')).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'],
                                   weight_decay=cfg['weight_decay'])
     steps = cfg['epochs'] * len(train_loader)

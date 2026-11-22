@@ -1,0 +1,31 @@
+# Cách 2: B1 + nhánh vùng miệng (EfficientNet-B0, models.py), logit giả của nhánh miệng cộng vào
+# đầu nhị phân. Khởi tạo: nhánh mặt = b1_dfd (epoch 15), nhánh miệng = runs/mouth/best.pt
+# (src/mouth_model.py: train riêng trên cùng dữ liệu; gộp kiểu trung bình với b1_dfd đã cho
+# Celeb-DF 67,3 → 73,0%, DFD test c23 92,7 → 94,4%). Fine-tune chung 5 epoch, lr nhỏ.
+# Vùng miệng cắt từ ảnh mặt 224 theo data/mouth_boxes.csv (MediaPipe; mouth_model.py --export).
+# Trên Kaggle: Add Input dataset chứa init.pt và mouth_boxes.csv; notebook tìm và truyền đường dẫn.
+name: b1_mouth
+arch: swin_upernet
+encoder: openmmlab/upernet-swin-tiny   # checkpoint ADE20K của Hugging Face
+data_root: data/clips_dfd
+index_dir: data/index_b
+image_size: 224
+batch_size: 16
+epochs: 5
+lr: 2.0e-5             # 1/5 của b1_dfd: chỉnh nhẹ, không làm mất cái đã học (OneCycleLR như cũ)
+weight_decay: 0.05     # mức Swin gốc dùng
+grad_clip: 1.0
+bce_weight: 1.0        # L_seg = BCE + Dice
+dice_weight: 1.0
+threshold: 0.5         # ngưỡng pixel khi đánh giá
+seed: 0
+num_workers: 4
+multitask: true        # thêm đầu nhị phân + đầu 5 lớp trên đặc trưng 1/32 của Swin
+bin_weight: 0.5        # λ1
+cls_weight: 0.5        # λ2
+mix_c40: true          # thêm ảnh c40 của cùng các video
+samples_per_epoch: 115123   # giữ số bước như B1 (cùng ngân sách tính toán), DFD ≈ 20% khung train
+init: runs/b1_mouth_init/init.pt   # b1_dfd + mô hình miệng (mouth_model.py --export)
+mouth_branch: efficientnet_b0
+mouth_boxes: data/mouth_boxes.csv
+select_by: cls         # best.pt = accuracy cân bằng thật/giả trên val (mục tiêu là phân loại)
