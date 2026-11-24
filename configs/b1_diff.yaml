@@ -1,0 +1,27 @@
+# Fine-tune b1_dfd (epoch 15) với mask chênh lệch (src/diff_masks.py): ảnh giả FF++ dùng mask = pixel
+# thực sự khác video gốc cùng khung, thay mask FF++ (Face2Face/NeuralTextures: hình render 3D phủ cả mặt).
+# DFD giữ mask cũ. Cùng ảnh, cùng chia tập với b1_dfd (data/index_bd = index_b, chỉ đổi cột mask).
+# Chọn epoch theo điểm seg trên val (IoU vùng giả + tỉ lệ không báo nhầm), vì thay đổi nằm ở mask.
+# Dùng cho phần tô vùng của demo (kết luận thật/giả vẫn là cách 1); lần chạy 3 epoch trước tốt nhất ở epoch 2.
+name: b1_diff
+arch: swin_upernet
+encoder: openmmlab/upernet-swin-tiny
+data_root: data/clips_dfd
+index_dir: data/index_bd
+image_size: 224
+batch_size: 16
+epochs: 2              # train trên máy nhà (RTX 3050, ~1 giờ 20 phút train + ~1 giờ 40 phút val mỗi epoch)
+lr: 2.0e-5
+weight_decay: 0.05
+grad_clip: 1.0
+bce_weight: 1.0
+dice_weight: 1.0
+threshold: 0.5
+seed: 0
+num_workers: 4
+multitask: true
+bin_weight: 0.5
+cls_weight: 0.5
+mix_c40: true
+samples_per_epoch: 115123
+init: runs/b1_dfd/best.pt

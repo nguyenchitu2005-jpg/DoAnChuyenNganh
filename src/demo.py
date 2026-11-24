@@ -6,6 +6,9 @@ preprocess.py). Kết luận cả video = trung bình xác suất giả của đ
 frame có mặt chính diện (|yaw| < ~30°, preprocess.FRONTAL_RATIO), ngưỡng 0,5: như cách tính
 mức video của evaluate.py trên dữ liệu đã cắt theo đoạn chính diện, nên bảng độ tin cậy
 (đọc từ runs/<mô hình>/eval_*.json) gần khớp với cách demo kết luận.
+Mặc định là cách 1 (src/mouth_model.py): xác suất giả = trung bình b1_dfd và mô hình miệng
+runs/mouth (khung miệng MediaPipe trên ảnh mặt 224, như lúc train), ngưỡng 0,671 chọn trên val;
+tô vùng vẫn dùng b1_dfd.
 """
 import glob
 import json
@@ -16,10 +19,13 @@ import cv2
 import gradio as gr
 import numpy as np
 import pandas as pd
+import timm
 import torch
 import yaml
 from scipy.ndimage import uniform_filter1d
 
+import face_landmarks
+import mouth_model
 import preprocess
 from dataset import eval_transform
 from evaluate import load_checkpoint
@@ -30,7 +36,13 @@ SCALE = 1.3            # giống lúc tiền xử lý dữ liệu train
 SMOOTH = 5             # số frame lấy trung bình xác suất
 COLOR = (36, 36, 220)  # BGR, đỏ: phủ bán trong suốt (alpha 0,5) lên vùng dự đoán
 CLASS_NAMES = ['Thật', 'Deepfakes', 'Face2Face', 'FaceSwap', 'NeuralTextures']
-DEFAULT_RUN = 'b1_dfd'   # phương án B: FF++ + DFD train, tốt nhất trên DFD test (results/cls.json)
+FUSION = 'b1_dfd+mouth'  # cách 1: b1_dfd + mô hình miệng (runs/mouth/demo_fusion.json)
+DEFAULT_RUN = FUSION
+SEG_RUN = 'b1_diff'      # cách 1 lấy vùng tô từ mô hình này (nếu đã có runs/b1_diff/best.pt)
+FUSION_THR = 0.671      # chọn trên FF++ val c23 + c40, mặt chấm gốc + lật như predict()
+# thí nghiệm trung gian, không đưa lên demo (vẫn xem được số trên trang kết quả)
+HIDDEN = {'b1_diff', 'b1_multitask', 'b1_nt','b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
+MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 224) khi MediaPipe không thấy mặt
 FF = 'data/FaceForensics'
 EXAMPLES = [p for p in [f'{FF}/original_sequences/youtube/c23/videos/953.mp4'] + [
     f'{FF}/manipulated_sequences/{m}/c23/videos/953_974.mp4'
@@ -52,15 +64,18 @@ def list_models():
     for p in sorted(glob.glob('runs/*/best.pt')):
         run = os.path.basename(os.path.dirname(p))
         cfg_path = os.path.join(os.path.dirname(p), 'config.yaml')
-        if 'smoke' in run or not os.path.isfile(cfg_path):
+        if 'smoke' in run or run in HIDDEN or not os.path.isfile(cfg_path):
             continue
         with open(cfg_path, encoding='utf-8') as f:
-            if not yaml.safe_load(f).get('multitask'):
-                continue
+            c = yaml.safe_load(f)
+        if not c.get('multitask') or c.get('mouth_branch'):   # cách 2 cần ảnh 6 kênh: demo chưa hỗ trợ
+            continue
         if run not in labels:   # chưa có trong bảng kết quả: thường là run đang train dở
             with open(os.path.join(os.path.dirname(p), 'history.jsonl'), encoding='utf-8') as f:
                 labels[run] = f'{run} (đang train, đã {sum(1 for _ in f)} epoch)'
         out[f'{labels[run]}  [{run}]'] = run
+    if os.path.isfile('runs/mouth/best.pt') and 'b1_dfd' in out.values():
+        out[f'Cách 1: b1_dfd + mô hình miệng EfficientNet-B0 (trung bình xác suất)  [{FUSION}]'] = FUSION
     # mô hình mặc định đứng đầu danh sách
     return dict(sorted(out.items(), key=lambda kv: kv[1] != DEFAULT_RUN))
 
@@ -70,11 +85,38 @@ _models = {}
 
 
 def get_model(run):
+    if run == FUSION:
+        if 'mouth' not in _models:
+            m = timm.create_model('efficientnet_b0', pretrained=False, num_classes=1)
+            m.load_state_dict(torch.load('runs/mouth/best.pt', map_location='cpu', weights_only=False)['model'])
+            _models['mouth'] = m.to(get_model('b1_dfd')[3]).eval()
+            face_landmarks.init()
+        return get_model('b1_dfd')
     if run not in _models:
         _models[run] = load_checkpoint(f'runs/{run}/best.pt')
     if preprocess._detector is None:
         preprocess.init_worker(0)
     return _models[run]
+
+
+@torch.no_grad()
+def mouth_probs(crops, device):
+    """Xác suất giả của mô hình miệng cho từng ảnh mặt 224 (BGR): cắt miệng như
+    mouth_model.load_rows (khung MediaPipe nới 1,6 lần, phóng lên 128)."""
+    tf = mouth_model.Mouths([], False).tf
+    xs = []
+    for c in crops:
+        rgb = cv2.cvtColor(c, cv2.COLOR_BGR2RGB)
+        row, _ = face_landmarks.analyse(rgb)
+        x1, y1, x2, y2 = row[3:7] if row else MOUTH_MEDIAN
+        side = mouth_model.PAD * max(x2 - x1, y2 - y1)
+        box = (round((x1 + x2 - side) / 2), round((y1 + y2 - side) / 2), round(side))
+        xs.append(tf(image=preprocess.cut_square(rgb, box, mouth_model.SIZE, cv2.INTER_CUBIC))['image'])
+    out = []
+    for k in range(0, len(xs), 64):
+        with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == 'cuda'):
+            out.append(torch.sigmoid(_models['mouth'](torch.stack(xs[k:k + 64]).to(device)).float()[:, 0]))
+    return torch.cat(out).cpu().numpy()
 
 
 def read_video(path):
@@ -170,10 +212,20 @@ def run(video, model_label, cascade, progress=gr.Progress()):
     crops = [preprocess.cut_square(frames[i], face_square(boxes[i], frames[i].shape), size, None)
              for i in found]
     masks, fake, cls = predict(crops, model, device, size)
+    cut, prob_name = 0.5, 'Xác suất giả (đầu phân loại)'
+    if run_name == FUSION:
+        progress(0.6, desc='Mô hình vùng miệng')
+        fake = (fake + mouth_probs(crops, device)) / 2
+        cut, prob_name = FUSION_THR, 'Xác suất giả (trung bình mặt + miệng)'
+        if os.path.isfile(f'runs/{SEG_RUN}/best.pt'):
+            # vùng tô lấy từ b1_diff (học mask chênh lệch): mask FF++ của NeuralTextures/Face2Face
+            # phủ cả mặt nên b1_dfd tô cả mặt; kết luận thật/giả vẫn theo cách 1 ở trên
+            progress(0.7, desc='Mô hình tô vùng')
+            masks = predict(crops, get_model(SEG_RUN)[0], device, size)[0]
     # kết luận dùng xác suất gốc (như evaluate.py); hiển thị dùng bản làm trơn 5 frame
     # để giảm nhấp nháy giữa các frame liền kề
     video_fake = float(fake[frontal].mean())
-    is_fake = video_fake >= 0.5
+    is_fake = video_fake >= cut
     masks_s = uniform_filter1d(masks, SMOOTH, axis=0, mode='nearest')
     fake_s = uniform_filter1d(fake, SMOOTH, mode='nearest')
 
@@ -191,11 +243,11 @@ def run(video, model_label, cascade, progress=gr.Progress()):
             fake_t[i] = fake_s[k]
             # nối tầng: video kết luận thật, hoặc frame bị phân loại là thật, thì không tô;
             # frame mặt nghiêng không được tính vào kết luận nên cũng không tô
-            show = not cascade or (is_fake and frontal[k] and fake_s[k] >= 0.5)
+            show = not cascade or (is_fake and frontal[k] and fake_s[k] >= cut)
             area[i] = (masks_s[k] > thr).mean() if show else 0
             x1, y1, x2, y2 = boxes[i].astype(int)
             box_color = (160, 160, 160) if not frontal[k] else \
-                COLOR if fake_s[k] >= 0.5 else (80, 175, 76)
+                COLOR if fake_s[k] >= cut else (80, 175, 76)
             if show:
                 mask = paste_back(masks_s[k], boxes[i], f.shape) > thr
                 f[mask] = (0.5 * f[mask] + 0.5 * np.array(COLOR)).astype(np.uint8)
@@ -204,9 +256,9 @@ def run(video, model_label, cascade, progress=gr.Progress()):
                 cv2.drawContours(f, contours, -1, COLOR, 3)
             cv2.rectangle(f, (x1, y1), (x2, y2), box_color, 2)
             # OpenCV không vẽ được chữ có dấu
+            # in xác suất giả cho cả hai trường hợp: ngưỡng có thể khác 50%
             text = 'mat nghieng, bo qua' if not frontal[k] else \
-                'GIA {:.0%}'.format(fake_s[k]) if fake_s[k] >= 0.5 else \
-                'THAT {:.0%}'.format(1 - fake_s[k])
+                '{} (p gia {:.0%})'.format('GIA' if fake_s[k] >= cut else 'THAT', fake_s[k])
             cv2.putText(f, text, (x1, max(y1 - 8, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
                         box_color, 2, cv2.LINE_AA)
         else:
@@ -218,7 +270,7 @@ def run(video, model_label, cascade, progress=gr.Progress()):
     t = np.arange(len(frames)) / fps
     df = pd.concat([
         pd.DataFrame({'Thời gian (giây)': t, 'Giá trị (%)': 100 * fake_t,
-                      'Chỉ số': 'Xác suất giả (đầu phân loại)'}),
+                      'Chỉ số': prob_name}),
         pd.DataFrame({'Thời gian (giây)': t, 'Giá trị (%)': 100 * area,
                       'Chỉ số': 'Diện tích vùng tô (% ảnh mặt)'}),
     ]).dropna()
@@ -235,36 +287,51 @@ def run(video, model_label, cascade, progress=gr.Progress()):
         visible=bool(is_fake),
         value={CLASS_NAMES[j + 1]: float(methods[j]) for j in range(len(methods))} if is_fake else None)
     stats = ('**{}** frame đã xử lý · **{}** frame có mặt, trong đó **{}** frame mặt chính diện '
-             'được dùng để kết luận · **{:.0%}** số đó bị phân loại là giả (> 0,5)').format(
-        len(frames), len(found), int(frontal.sum()), float((fake[frontal] >= 0.5).mean()))
+             'được dùng để kết luận · **{:.0%}** số đó bị phân loại là giả (≥ {:.3g})').format(
+        len(frames), len(found), int(frontal.sum()), float((fake[frontal] >= cut).mean()), cut)
+    if run_name == FUSION:
+        stats += ('\n\nXác suất giả = trung bình mô hình cả khuôn mặt (b1_dfd) và mô hình chỉ nhìn '
+                  'vùng miệng; ngưỡng {:.1%} chọn trên tập val. Vùng tô đỏ do {} dự đoán.').format(
+            cut, 'b1_diff (học vùng thực sự bị sửa)' if os.path.isfile(f'runs/{SEG_RUN}/best.pt') else 'b1_dfd')
     if is_fake:
         stats += ('\n\nKiểu giả mạo bên dưới chỉ là kiểu **gần giống nhất** trong 4 kiểu của FF++; '
                   'deepfake từ nguồn khác (vd DFD) có thể không thuộc kiểu nào trong số đó.')
-    return (verdict_card(video_fake, is_fake), method_label, stats, out_path, df, gallery,
+    return (verdict_card(video_fake, is_fake, cut), method_label, stats, out_path, df, gallery,
             reliability(run_name))
 
 
-def verdict_card(p, is_fake):
+def verdict_card(p, is_fake, cut=0.5):
     color, bg, word = ('#b42318', '#fef3f2', 'GIẢ MẠO') if is_fake else \
         ('#067647', '#ecfdf3', 'THẬT')
-    conf = p if is_fake else 1 - p
     note = ''
-    if abs(p - 0.5) < 0.15:
-        note = ('<div style="margin-top:8px;font-size:14px">⚠️ Xác suất gần ngưỡng 50%: '
+    if abs(p - cut) < 0.15:
+        note = (f'<div style="margin-top:8px;font-size:14px">⚠️ Xác suất gần ngưỡng {cut:.0%}: '
                 'kết luận kém chắc chắn.</div>')
+    # vạch đen trên thanh = ngưỡng kết luận
     return f'''<div style="border:2px solid {color};background:{bg};color:#101828;
 border-radius:12px;padding:16px 20px">
 <div style="font-size:14px;opacity:.75">Kết luận cho cả video</div>
 <div style="font-size:34px;font-weight:700;color:{color};line-height:1.2">{word}</div>
 <div style="font-size:15px;margin:6px 0 8px">Xác suất giả trung bình:
-<b>{p:.1%}</b> · độ chắc chắn {conf:.0%}</div>
-<div style="height:10px;border-radius:5px;background:#e4e7ec;overflow:hidden">
-<div style="height:100%;width:{100 * p:.1f}%;background:{color}"></div></div>
+<b>{p:.1%}</b> · ngưỡng kết luận giả {cut:.1%}</div>
+<div style="position:relative;height:10px;border-radius:5px;background:#e4e7ec;overflow:hidden">
+<div style="height:100%;width:{100 * p:.1f}%;background:{color}"></div>
+<div style="position:absolute;top:0;left:{100 * cut:.1f}%;width:2px;height:100%;background:#101828"></div></div>
 {note}</div>'''
 
 
 def reliability(run_name):
     """Bảng độ chính xác mức video của chính mô hình này trên các tập test."""
+    if run_name == FUSION:
+        with open('runs/mouth/demo_fusion.json', encoding='utf-8') as fh:
+            d = json.load(fh)
+        return '\n'.join([
+            '| Tập kiểm tra | Nhận đúng video thật | Nhận đúng video giả | Accuracy cân bằng | AUC |',
+            '| --- | --- | --- | --- | --- |',
+            *['| {set} | {real:.1%} | {fake:.1%} | {bal:.1%} | {auc:.3f} |'.format(**r) for r in d['rows']],
+            '', 'Cách 1 (mặt b1_dfd + vùng miệng), ngưỡng {:.1%}. Học từ FF++ và một phần DFD; '
+                'Celeb-DF chưa từng train. Video do AI tạo trọn vẹn, filter làm đẹp hoặc deepfake '
+                'từ công cụ khác có thể bị bỏ sót hoặc kết luận sai.'.format(d['threshold'])])
     rows = []
     with open(f'runs/{run_name}/config.yaml', encoding='utf-8') as fh:
         c = yaml.safe_load(fh)   # train trên Kaggle: index_dir là /tmp/index, home_index_dir là bản ở máy

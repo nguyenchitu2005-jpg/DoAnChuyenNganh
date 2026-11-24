@@ -7,6 +7,7 @@ Train: cùng dữ liệu b1_dfd (data/index_b train, c23 + c40: FF++ 4 kiểu gi
 lấy mẫu 50% thật / 50% giả, chọn epoch theo AUC video trên val FF++ (trung bình c23 / c40).
 Chấm: FF++ test, DFD test (c23 / c40), Celeb-DF (chỉ thử chéo); so b1_dfd, miệng, gộp.
 Bản thử ban đầu (chỉ NeuralTextures với thật): --methods original NeuralTextures --name mouth_pilot
+EfficientNet-B4 thay B0: --arch efficientnet_b4 --name mouth_b4
 Chạy: python src/mouth_model.py → runs/mouth/{best.pt,result.csv}
 Cách 2 (nhánh miệng trong B1, configs/b1_mouth.yaml):
 python src/mouth_model.py --export → data/mouth_boxes.csv (khung miệng mọi ảnh index_b + Celeb-DF)
@@ -118,7 +119,7 @@ def train(args, lm):
     w = np.where(labels == 1, 0.5 / labels.sum(), 0.5 / (labels == 0).sum())
     sampler = WeightedRandomSampler(w, args.samples, generator=torch.Generator().manual_seed(0))
     print(len(rows), 'khung train,', sum(map(len, val.values())), 'khung val', flush=True)
-    model = timm.create_model('efficientnet_b0', pretrained=True, num_classes=1).cuda()
+    model = timm.create_model(args.arch, pretrained=True, num_classes=1).cuda()
     dl = DataLoader(Mouths(rows, True), BS, sampler=sampler, num_workers=4, drop_last=True,
                     persistent_workers=True)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
@@ -166,6 +167,7 @@ def main():
     ap.add_argument('--name', default='mouth')
     ap.add_argument('--methods', nargs='+', help='chỉ train/val các kiểu này (mặc định: tất cả)')
     ap.add_argument('--epochs', type=int, default=6)
+    ap.add_argument('--arch', default='efficientnet_b0', help='mạng timm cho vùng miệng')
     ap.add_argument('--samples', type=int, default=115123, help='số mẫu mỗi epoch (như b1_dfd)')
     args = ap.parse_args()
     if args.export:
@@ -176,7 +178,7 @@ def main():
     if not os.path.isfile(f'{args.out}/best.pt'):
         train(args, landmarks())
     ck = torch.load(f'{args.out}/best.pt', weights_only=False)
-    model = timm.create_model('efficientnet_b0', pretrained=False, num_classes=1).cuda()
+    model = timm.create_model(args.arch, pretrained=False, num_classes=1).cuda()
     model.load_state_dict(ck['model'])
     model.eval()
     print('epoch tốt nhất:', ck['epoch'], flush=True)
