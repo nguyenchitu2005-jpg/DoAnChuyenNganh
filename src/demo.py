@@ -176,7 +176,7 @@ def predict(crops, model, device, size):
     return np.concatenate(masks), np.concatenate(fake), np.concatenate(cls)
 
 
-def run(video, model_label, cascade, progress=gr.Progress()):
+def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
     if not video:
         raise gr.Error('Hãy tải lên một video hoặc chọn một video mẫu.')
     run_name = MODELS[model_label]
@@ -205,7 +205,7 @@ def run(video, model_label, cascade, progress=gr.Progress()):
     # luận và chọn làm khung tiêu biểu: mặt nghiêng, quay lưng (RetinaFace có thể nhận nhầm
     # gáy là mặt) cho xác suất không đáng tin. Không khung nào đạt thì lấy khung ít nghiêng nhất.
     r = np.array([ratio[i] for i in found])
-    frontal = r < preprocess.FRONTAL_RATIO
+    frontal = r < preprocess.FRONTAL_RATIO if frontal_only else np.ones(len(r), bool)
     if not frontal.any():
         frontal = r == r.min()
     progress(0.45, desc='Mô hình dự đoán')
@@ -286,9 +286,10 @@ def run(video, model_label, cascade, progress=gr.Progress()):
     method_label = gr.update(
         visible=bool(is_fake),
         value={CLASS_NAMES[j + 1]: float(methods[j]) for j in range(len(methods))} if is_fake else None)
-    stats = ('**{}** frame đã xử lý · **{}** frame có mặt, trong đó **{}** frame mặt chính diện '
+    stats = ('**{}** frame đã xử lý · **{}** frame có mặt, trong đó **{}** frame {}'
              'được dùng để kết luận · **{:.0%}** số đó bị phân loại là giả (≥ {:.3g})').format(
-        len(frames), len(found), int(frontal.sum()), float((fake[frontal] >= cut).mean()), cut)
+        len(frames), len(found), int(frontal.sum()), 'mặt chính diện ' if frontal_only else '',
+        float((fake[frontal] >= cut).mean()), cut)
     if run_name == FUSION:
         stats += ('\n\nXác suất giả = trung bình mô hình cả khuôn mặt (b1_dfd) và mô hình chỉ nhìn '
                   'vùng miệng; ngưỡng {:.1%} chọn trên tập val. Vùng tô đỏ do {} dự đoán.').format(
@@ -411,6 +412,8 @@ with gr.Blocks(title='Phát hiện video giả mạo khuôn mặt') as app:
                                    label='Mô hình')
             cascade_in = gr.Checkbox(True, label='Nối tầng: chỉ tô vùng giả ở frame bị '
                                                  'phân loại là giả (giảm tô nhầm)')
+            frontal_in = gr.Checkbox(True, label='Bỏ qua mặt nghiêng (|yaw| > ~30°): không tính '
+                                                 'vào kết luận, không tô vùng')
             button = gr.Button('Phân tích', variant='primary', size='lg')
         with gr.Column(scale=5):
             verdict_out = gr.HTML('<div style="padding:16px;opacity:.6">Kết luận sẽ hiện '
@@ -434,7 +437,7 @@ with gr.Blocks(title='Phát hiện video giả mạo khuôn mặt') as app:
                 object_fit='contain')   # mặc định 'cover' cắt ảnh 3 ô, chỉ còn ô giữa
         with gr.Tab('Độ tin cậy của mô hình'):
             reliab_out = gr.Markdown('Chọn mô hình và phân tích một video để xem.')
-    button.click(run, [video_in, model_in, cascade_in],
+    button.click(run, [video_in, model_in, cascade_in, frontal_in],
                  [verdict_out, method_out, stats_out, video_out, plot_out, gallery_out,
                   reliab_out])
 
