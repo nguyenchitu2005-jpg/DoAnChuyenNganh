@@ -8,6 +8,9 @@ lấy mẫu 50% thật / 50% giả, chọn epoch theo AUC video trên val FF++ (
 Chấm: FF++ test, DFD test (c23 / c40), Celeb-DF (chỉ thử chéo); so b1_dfd, miệng, gộp.
 Bản thử ban đầu (chỉ NeuralTextures với thật): --methods original NeuralTextures --name mouth_pilot
 EfficientNet-B4 thay B0: --arch efficientnet_b4 --name mouth_b4
+FF++ 32 khung cách đều (data/faces) thay 4 đoạn × 8 khung liên tiếp, cùng val/test:
+--name mouth_even --train-landmarks data/index_b_faces_bak/landmarks.csv --train-sets
+    data/index_b_faces_bak/train.csv data/faces data/index_b_c40_faces_bak/train.csv data/faces_c40
 Chạy: python src/mouth_model.py → runs/mouth/{best.pt,result.csv}
 Cách 2 (nhánh miệng trong B1, configs/b1_mouth.yaml):
 python src/mouth_model.py --export → data/mouth_boxes.csv (khung miệng mọi ảnh index_b + Celeb-DF)
@@ -111,8 +114,13 @@ def scores(y, p, method, t=0.5):
 
 
 def train(args, lm):
-    rows = sum((load_rows(f'data/index_b{s}/train.csv', f'data/clips_dfd{s}', lm, args.methods)
-                for s in ('', '_c40')), [])
+    # --train-sets: tập train khác (vd 32 khung cách đều), khung miệng từ --train-landmarks;
+    # val giữ nguyên để chọn epoch giống nhau
+    lm_train = lm if not args.train_landmarks else pd.read_csv(args.train_landmarks).drop_duplicates(
+        'frame').set_index('frame')[lm.columns]
+    sets = list(zip(args.train_sets[::2], args.train_sets[1::2])) if args.train_sets else \
+        [(f'data/index_b{s}/train.csv', f'data/clips_dfd{s}') for s in ('', '_c40')]
+    rows = sum((load_rows(csv, root, lm_train, args.methods) for csv, root in sets), [])
     val = {c: load_rows(f'data/index_b{s}/val.csv', f'data/clips_dfd{s}', lm, args.methods)
            for c, s in (('c23', ''), ('c40', '_c40'))}
     labels = np.array([r[4] for r in rows])
@@ -169,6 +177,8 @@ def main():
     ap.add_argument('--epochs', type=int, default=6)
     ap.add_argument('--arch', default='efficientnet_b0', help='mạng timm cho vùng miệng')
     ap.add_argument('--samples', type=int, default=115123, help='số mẫu mỗi epoch (như b1_dfd)')
+    ap.add_argument('--train-sets', nargs='+', help='cặp csv thư_mục_ảnh thay tập train mặc định')
+    ap.add_argument('--train-landmarks', help='landmarks.csv cho ảnh của --train-sets')
     args = ap.parse_args()
     if args.export:
         return export()

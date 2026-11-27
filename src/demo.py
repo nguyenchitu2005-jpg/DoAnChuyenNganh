@@ -7,8 +7,8 @@ frame có mặt chính diện (|yaw| < ~30°, preprocess.FRONTAL_RATIO), ngưỡ
 mức video của evaluate.py trên dữ liệu đã cắt theo đoạn chính diện, nên bảng độ tin cậy
 (đọc từ runs/<mô hình>/eval_*.json) gần khớp với cách demo kết luận.
 Mặc định là cách 1 (src/mouth_model.py): xác suất giả = trung bình b1_dfd và mô hình miệng
-runs/mouth (khung miệng MediaPipe trên ảnh mặt 224, như lúc train), ngưỡng 0,671 chọn trên val;
-tô vùng vẫn dùng b1_dfd.
+runs/mouth_even (train trên FF++ 32 khung cách đều; khung miệng MediaPipe trên ảnh mặt 224, như
+lúc train), ngưỡng 0,684 chọn trên val; tô vùng dùng b1_diff.
 """
 import glob
 import json
@@ -36,10 +36,12 @@ SCALE = 1.3            # giống lúc tiền xử lý dữ liệu train
 SMOOTH = 5             # số frame lấy trung bình xác suất
 COLOR = (36, 36, 220)  # BGR, đỏ: phủ bán trong suốt (alpha 0,5) lên vùng dự đoán
 CLASS_NAMES = ['Thật', 'Deepfakes', 'Face2Face', 'FaceSwap', 'NeuralTextures']
-FUSION = 'b1_dfd+mouth'  # cách 1: b1_dfd + mô hình miệng (runs/mouth/demo_fusion.json)
+FUSION = 'b1_dfd+mouth'  # cách 1: b1_dfd + mô hình miệng (<MOUTH_RUN>/demo_fusion.json)
 DEFAULT_RUN = FUSION
 SEG_RUN = 'b1_diff'      # cách 1 lấy vùng tô từ mô hình này (nếu đã có runs/b1_diff/best.pt)
-FUSION_THR = 0.671      # chọn trên FF++ val c23 + c40, mặt chấm gốc + lật như predict()
+# 27/11: runs/mouth (FF++ 4×8 khung liên tiếp, ngưỡng 0,671) → runs/mouth_even (32 khung cách đều)
+MOUTH_RUN = 'runs/mouth_even'
+FUSION_THR = 0.684      # chọn trên FF++ val c23 + c40, mặt chấm gốc + lật như predict()
 # thí nghiệm trung gian, không đưa lên demo (vẫn xem được số trên trang kết quả)
 HIDDEN = {'b1_diff', 'b1_multitask', 'b1_nt','b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
 MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 224) khi MediaPipe không thấy mặt
@@ -74,7 +76,7 @@ def list_models():
             with open(os.path.join(os.path.dirname(p), 'history.jsonl'), encoding='utf-8') as f:
                 labels[run] = f'{run} (đang train, đã {sum(1 for _ in f)} epoch)'
         out[f'{labels[run]}  [{run}]'] = run
-    if os.path.isfile('runs/mouth/best.pt') and 'b1_dfd' in out.values():
+    if os.path.isfile(f'{MOUTH_RUN}/best.pt') and 'b1_dfd' in out.values():
         out[f'Cách 1: b1_dfd + mô hình miệng EfficientNet-B0 (trung bình xác suất)  [{FUSION}]'] = FUSION
     # mô hình mặc định đứng đầu danh sách
     return dict(sorted(out.items(), key=lambda kv: kv[1] != DEFAULT_RUN))
@@ -88,7 +90,7 @@ def get_model(run):
     if run == FUSION:
         if 'mouth' not in _models:
             m = timm.create_model('efficientnet_b0', pretrained=False, num_classes=1)
-            m.load_state_dict(torch.load('runs/mouth/best.pt', map_location='cpu', weights_only=False)['model'])
+            m.load_state_dict(torch.load(f'{MOUTH_RUN}/best.pt', map_location='cpu', weights_only=False)['model'])
             _models['mouth'] = m.to(get_model('b1_dfd')[3]).eval()
             face_landmarks.init()
         return get_model('b1_dfd')
@@ -324,7 +326,7 @@ border-radius:12px;padding:16px 20px">
 def reliability(run_name):
     """Bảng độ chính xác mức video của chính mô hình này trên các tập test."""
     if run_name == FUSION:
-        with open('runs/mouth/demo_fusion.json', encoding='utf-8') as fh:
+        with open(f'{MOUTH_RUN}/demo_fusion.json', encoding='utf-8') as fh:
             d = json.load(fh)
         return '\n'.join([
             '| Tập kiểm tra | Nhận đúng video thật | Nhận đúng video giả | Accuracy cân bằng | AUC |',
