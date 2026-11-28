@@ -36,7 +36,7 @@ SCALE = 1.3            # giống lúc tiền xử lý dữ liệu train
 SMOOTH = 5             # số frame lấy trung bình xác suất
 COLOR = (36, 36, 220)  # BGR, đỏ: phủ bán trong suốt (alpha 0,5) lên vùng dự đoán
 CLASS_NAMES = ['Thật', 'Deepfakes', 'Face2Face', 'FaceSwap', 'NeuralTextures']
-FUSION = 'b1_dfd+mouth'  # cách 1: b1_dfd + mô hình miệng (<MOUTH_RUN>/demo_fusion.json)
+FUSION = 'b1_dfd+mouth_even'  # cách 1: b1_dfd + mô hình miệng (<MOUTH_RUN>/demo_fusion.json)
 DEFAULT_RUN = FUSION
 SEG_RUN = 'b1_diff'      # cách 1 lấy vùng tô từ mô hình này (nếu đã có runs/b1_diff/best.pt)
 # 27/11: runs/mouth (FF++ 4×8 khung liên tiếp, ngưỡng 0,671) → runs/mouth_even (32 khung cách đều)
@@ -77,7 +77,7 @@ def list_models():
                 labels[run] = f'{run} (đang train, đã {sum(1 for _ in f)} epoch)'
         out[f'{labels[run]}  [{run}]'] = run
     if os.path.isfile(f'{MOUTH_RUN}/best.pt') and 'b1_dfd' in out.values():
-        out[f'Cách 1: b1_dfd + mô hình miệng EfficientNet-B0 (trung bình xác suất)  [{FUSION}]'] = FUSION
+        out[f'Cách 1: b1_dfd + mô hình miệng mouth_even (EfficientNet-B0, FF++ 32 khung cách đều)  [{FUSION}]'] = FUSION
     # mô hình mặc định đứng đầu danh sách
     return dict(sorted(out.items(), key=lambda kv: kv[1] != DEFAULT_RUN))
 
