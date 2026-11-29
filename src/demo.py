@@ -25,6 +25,7 @@ import yaml
 from scipy.ndimage import uniform_filter1d
 
 import face_landmarks
+import gradcam as gcam
 import mouth_model
 import preprocess
 from dataset import eval_transform
@@ -45,6 +46,9 @@ FUSION_THR = 0.684      # chọn trên FF++ val c23 + c40, mặt chấm gốc + 
 # thí nghiệm trung gian, không đưa lên demo (vẫn xem được số trên trang kết quả)
 HIDDEN = {'b1_diff', 'b1_multitask', 'b1_nt','b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
 MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 224) khi MediaPipe không thấy mặt
+# vị trí khung (x1,y1,x2,y2) trong hàng face_landmarks.analyse: yaw,pitch,roll, miệng, mắt trái, mắt phải, mũi
+REGION_COLS = {'miệng': [3], 'mắt': [7, 11], 'mũi': [15]}
+CAM_FRAMES = 32         # số khung (cách đều, chính diện) tính Grad-CAM để giải thích
 FF = 'data/FaceForensics'
 EXAMPLES = [p for p in [f'{FF}/original_sequences/youtube/c23/videos/953.mp4'] + [
     f'{FF}/manipulated_sequences/{m}/c23/videos/953_974.mp4'
@@ -104,12 +108,14 @@ def get_model(run):
 @torch.no_grad()
 def mouth_probs(crops, device):
     """Xác suất giả của mô hình miệng cho từng ảnh mặt 224 (BGR): cắt miệng như
-    mouth_model.load_rows (khung MediaPipe nới 1,6 lần, phóng lên 128)."""
+    mouth_model.load_rows (khung MediaPipe nới 1,6 lần, phóng lên 128).
+    Trả thêm hàng điểm mốc MediaPipe mỗi ảnh (None nếu không thấy mặt) để giải thích theo vùng."""
     tf = mouth_model.Mouths([], False).tf
-    xs = []
+    xs, rows = [], []
     for c in crops:
         rgb = cv2.cvtColor(c, cv2.COLOR_BGR2RGB)
         row, _ = face_landmarks.analyse(rgb)
+        rows.append(row)
         x1, y1, x2, y2 = row[3:7] if row else MOUTH_MEDIAN
         side = mouth_model.PAD * max(x2 - x1, y2 - y1)
         box = (round((x1 + x2 - side) / 2), round((y1 + y2 - side) / 2), round(side))
@@ -118,7 +124,133 @@ def mouth_probs(crops, device):
     for k in range(0, len(xs), 64):
         with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == 'cuda'):
             out.append(torch.sigmoid(_models['mouth'](torch.stack(xs[k:k + 64]).to(device)).float()[:, 0]))
-    return torch.cat(out).cpu().numpy()
+    return torch.cat(out).cpu().numpy(), rows
+
+
+def gradcam_maps(crops, model, device, size):
+    """Grad-CAM của đầu phân loại (src/gradcam.py) cho các ảnh mặt BGR: (N,size,size) trong [0,1],
+    chuẩn hoá theo từng ảnh. Chỉ đúng với mô hình GAP + 1 lớp tuyến tính (B1)."""
+    tf = eval_transform(size)
+    out = []
+    for k in range(0, len(crops), 8):
+        x = torch.stack([tf(image=cv2.cvtColor(c, cv2.COLOR_BGR2RGB))['image']
+                         for c in crops[k:k + 8]]).to(device)
+        out.append(gcam.gradcam(model, x)[1].cpu().numpy())
+    return np.concatenate(out)
+
+
+def region_focus(maps, rows):
+    """Phần khối lượng bản đồ rơi vào khung miệng / mắt / mũi (MediaPipe) chia cho diện tích khung,
+    trung bình các ảnh có điểm mốc: > 1 = tập trung hơn mức rải đều (cách đo của src/gradcam.py)."""
+    acc = {name: [] for name in REGION_COLS}
+    for m, row in zip(maps, rows):
+        if row is None or m.sum() <= 0:
+            continue
+        mass = m / m.sum()
+        h, w = m.shape
+        for name, starts in REGION_COLS.items():
+            v = []
+            for s in starts:
+                x1, y1, x2, y2 = (int(round(c)) for c in row[s:s + 4])
+                x1, y1, x2, y2 = max(x1, 0), max(y1, 0), min(x2, w), min(y2, h)
+                area = max(x2 - x1, 0) * max(y2 - y1, 0) / (h * w)
+                if area:
+                    v.append(mass[y1:y2, x1:x2].sum() / area)
+            if v:
+                acc[name].append(np.mean(v))
+    return {name: float(np.mean(v)) for name, v in acc.items() if v}
+
+
+def longest_run(t, over):
+    """(giây bắt đầu, giây kết thúc, số khung) của đoạn liên tiếp dài nhất có over=True, hoặc None."""
+    best, start = None, None
+    for j, o in enumerate(list(over) + [False]):
+        if o and start is None:
+            start = j
+        elif not o and start is not None:
+            if best is None or j - start > best[2]:
+                best = (t[start], t[j - 1], j - start)
+            start = None
+    return best
+
+
+def focus_text(focus):
+    order = sorted(focus.items(), key=lambda kv: -kv[1])
+    return ', '.join(f'{n} {v:.1f}×' for n, v in order)
+
+
+def main_region(focus):
+    """Tên vùng nổi bật nhất; hai vùng đầu chênh < 0,3× thì gộp (Grad-CAM 7×7 thô: ô mũi lấn sang miệng)."""
+    (a, va), *rest = sorted(focus.items(), key=lambda kv: -kv[1])
+    if rest and va - rest[0][1] < 0.3:
+        b = rest[0][0]
+        return 'giữa mặt (mũi – miệng)' if {a, b} == {'mũi', 'miệng'} else f'{a} và {b}'
+    return a
+
+
+def certainty(p, cut):
+    d = abs(p - cut)
+    return 'gần ngưỡng, kém chắc chắn' if d < 0.10 else 'khá chắc chắn' if d < 0.25 else 'rất chắc chắn'
+
+
+def tenths(frac):
+    n = int(round(10 * frac))
+    return ('không có' if frac == 0 else 'dưới 1/10' if n == 0 else 'tất cả' if frac == 1
+            else f'khoảng {n}/10')
+
+
+def explain(is_fake, video_fake, cut, t, over, face_v, mouth_v, cam_focus, seg_focus, seg_area):
+    """(tóm tắt dễ hiểu, chi tiết kỹ thuật) ghép từ số liệu của chính các mô hình (không dùng mô hình sinh chữ)."""
+    run = longest_run(t, over)
+    span = None if run is None else f'giây {int(run[0])}–{int(np.ceil(run[1]))}'
+    head = (f'### Kết luận: {"GIẢ" if is_fake else "THẬT"}, {certainty(video_fake, cut)}\n'
+            f'Xác suất giả {video_fake:.0%} (ngưỡng {cut:.0%}).')
+    say = []
+    if is_fake:
+        if face_v is not None:
+            d = mouth_v - face_v
+            say.append(f'Dấu hiệu giả rõ nhất ở **vùng miệng**: mô hình chỉ nhìn miệng nghi giả {mouth_v:.0%}, '
+                       f'cao hơn mô hình nhìn cả mặt ({face_v:.0%}).' if d >= 0.15 else
+                       f'Dấu hiệu giả nằm **trên cả khuôn mặt**: mô hình nhìn cả mặt nghi giả {face_v:.0%}, '
+                       f'cao hơn mô hình chỉ nhìn miệng ({mouth_v:.0%}).' if d <= -0.15 else
+                       f'Mô hình nhìn cả mặt ({face_v:.0%}) và mô hình chỉ nhìn miệng ({mouth_v:.0%}) '
+                       'cùng nghi giả.')
+        if seg_focus:
+            say.append(f'Vùng nghi bị sửa được tô đỏ, chủ yếu ở **{main_region(seg_focus)}**.')
+        say.append(f'**{tenths(over.mean()).capitalize()}** khung có mặt rõ bị nhận là giả'
+                   + (f'; rõ nhất ở **{span}**.' if span else '.'))
+    else:
+        if face_v is not None:
+            say.append(f'Mô hình nhìn cả mặt ({face_v:.0%}) và mô hình chỉ nhìn miệng ({mouth_v:.0%}) '
+                       'đều thấy giống video thật.')
+        if span is None:
+            say.append('Không khung nào có dấu hiệu giả vượt ngưỡng.')
+        else:
+            say.append(f'{tenths(over.mean()).capitalize()} khung bị nghi giả; đoạn dài nhất ở **{span}** chưa đủ '
+                       'để đổi kết luận. Nếu nghi video chỉ bị ghép một đoạn, hãy xem tab *Theo thời gian*.')
+    say.append('👉 Tab *Khung hình tiêu biểu*: vùng tô đỏ và chỗ mô hình để ý; tab *Theo thời gian*: '
+               'xác suất giả từng giây.')
+    summary = head + '\n\n' + ' '.join(say[:-1]) + '\n\n' + say[-1]
+
+    detail = [f'- Xác suất giả trung bình {video_fake:.1%} {"≥" if is_fake else "<"} ngưỡng {cut:.1%} '
+              f'(ngưỡng chọn trên tập val); {int(over.sum())}/{len(over)} khung mặt chính diện vượt ngưỡng.']
+    if run is not None:
+        detail.append(f'- Đoạn vượt ngưỡng liên tục dài nhất: giây {run[0]:.1f}–{run[1]:.1f} ({run[2]} khung).')
+    if face_v is not None:
+        detail.append(f'- Mô hình cả mặt (b1_dfd, chấm ảnh gốc + ảnh lật): {face_v:.1%} · mô hình vùng miệng '
+                      f'(EfficientNet-B0): {mouth_v:.1%}; kết luận lấy trung bình hai bên.')
+    if cam_focus:
+        detail.append(f'- Grad-CAM của mô hình mặt{" (các khung bị cho là giả)" if is_fake else ""}: '
+                      f'để ý nhiều nhất ở **{main_region(cam_focus)}** ({focus_text(cam_focus)}; 1× = rải đều '
+                      'cả mặt). Lưới 7×7, mỗi ô ~32 px nên chỉ cho biết vùng rộng.')
+    elif cam_focus is not None:   # bản đồ toàn 0: không ô nào làm tăng logit "giả"
+        detail.append('- Grad-CAM: không vùng nào trên mặt đẩy xác suất giả lên.')
+    if seg_focus:
+        detail.append(f'- Vùng tô (b1_diff, học từ pixel thực sự bị sửa) chiếm trung bình {seg_area:.0%} ảnh mặt '
+                      f'ở các khung được tô; mật độ theo vùng: {focus_text(seg_focus)}.')
+    detail.append('\nGiải thích lấy từ số liệu của chính mô hình: cho biết mô hình dựa vào đâu, không chứng '
+                  'minh vùng đó chắc chắn bị sửa.')
+    return summary, '\n'.join(detail)
 
 
 def read_video(path):
@@ -215,9 +347,12 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
              for i in found]
     masks, fake, cls = predict(crops, model, device, size)
     cut, prob_name = 0.5, 'Xác suất giả (đầu phân loại)'
+    face = mouth = rows = None
     if run_name == FUSION:
         progress(0.6, desc='Mô hình vùng miệng')
-        fake = (fake + mouth_probs(crops, device)) / 2
+        mouth, rows = mouth_probs(crops, device)
+        face = fake
+        fake = (face + mouth) / 2
         cut, prob_name = FUSION_THR, 'Xác suất giả (trung bình mặt + miệng)'
         if os.path.isfile(f'runs/{SEG_RUN}/best.pt'):
             # vùng tô lấy từ b1_diff (học mask chênh lệch): mask FF++ của NeuralTextures/Face2Face
@@ -270,16 +405,44 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
     writer.release()
 
     t = np.arange(len(frames)) / fps
-    df = pd.concat([
-        pd.DataFrame({'Thời gian (giây)': t, 'Giá trị (%)': 100 * fake_t,
-                      'Chỉ số': prob_name}),
-        pd.DataFrame({'Thời gian (giây)': t, 'Giá trị (%)': 100 * area,
-                      'Chỉ số': 'Diện tích vùng tô (% ảnh mặt)'}),
-    ]).dropna()
-    gallery = [(panel(crops[k], masks_s[k], thr),
-                'giây {:.1f} · xác suất giả {:.0%} · vùng tô {:.0%}'.format(
-                    t[found[k]], fake_s[k], area[found[k]]))
-               for k in np.flatnonzero(frontal)[pick_frames(fake_s[frontal])]]
+    series = [(prob_name, fake_t), ('Diện tích vùng tô (% ảnh mặt)', area)]
+    if face is not None:   # tách đóng góp hai mô hình (làm trơn như đường chính)
+        for name, p in (('Mô hình cả mặt (b1_dfd)', face), ('Mô hình vùng miệng', mouth)):
+            v = np.full(len(frames), np.nan)
+            v[found] = uniform_filter1d(p, SMOOTH, mode='nearest')
+            series.append((name, v))
+    df = pd.concat([pd.DataFrame({'Thời gian (giây)': t, 'Giá trị (%)': 100 * v, 'Chỉ số': name})
+                    for name, v in series]).dropna()
+
+    fr = np.flatnonzero(frontal)
+    gal = fr[pick_frames(fake_s[frontal])]
+    # Grad-CAM: khung tiêu biểu + tối đa CAM_FRAMES khung chính diện cách đều (để đo vùng chú ý)
+    cams = {}
+    if getattr(model, 'multitask', False) and getattr(model, 'cls_pool', 'gap') == 'gap':
+        progress(0.8, desc='Grad-CAM')
+        ks = sorted(set(gal) | set(fr[np.linspace(0, len(fr) - 1, min(CAM_FRAMES, len(fr))).round().astype(int)]))
+        cams = dict(zip(ks, gradcam_maps([crops[k] for k in ks], model, device, size)))
+    cam_focus = seg_focus = seg_area = None
+    if rows is not None and cams:
+        # khung bị cho là giả nếu video giả (giải thích lý do "giả"), mọi khung đã tính nếu video thật
+        ks = [k for k in cams if not is_fake or fake_s[k] >= cut] or list(cams)
+        cam_focus = region_focus([cams[k] for k in ks], [rows[k] for k in ks])
+    if rows is not None:
+        painted = [k for k in fr if (not cascade or (is_fake and fake_s[k] >= cut)) and (masks_s[k] > thr).any()]
+        if painted:
+            seg_focus = region_focus([(masks_s[k] > thr).astype(np.float32) for k in painted],
+                                     [rows[k] for k in painted])
+            seg_area = float(np.mean([(masks_s[k] > thr).mean() for k in painted]))
+    why, why_detail = explain(is_fake, video_fake, cut, t[found][frontal], fake_s[frontal] >= cut,
+                  None if face is None else float(face[frontal].mean()),
+                  None if mouth is None else float(mouth[frontal].mean()), cam_focus, seg_focus, seg_area)
+
+    def caption(k):
+        s = 'giây {:.1f} · xác suất giả {:.0%}'.format(t[found[k]], fake_s[k])
+        if face is not None:
+            s += ' (mặt {:.0%} · miệng {:.0%})'.format(face[k], mouth[k])
+        return s + ' · vùng tô {:.0%}'.format(area[found[k]])
+    gallery = [(panel(crops[k], masks_s[k], thr, cams.get(k)), caption(k)) for k in gal]
     # Đầu 5 lớp không quyết định thật/giả (đầu nhị phân làm việc đó) và chưa học video giả
     # ngoài 4 kiểu FF++ (vd DFD: train.py bỏ loss 5 lớp của chúng), nên có thể nói "Thật" cho
     # video đã kết luận giả. Chỉ hiện khi kết luận giả, và chỉ so giữa 4 kiểu giả mạo.
@@ -299,7 +462,7 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
     if is_fake:
         stats += ('\n\nKiểu giả mạo bên dưới chỉ là kiểu **gần giống nhất** trong 4 kiểu của FF++; '
                   'deepfake từ nguồn khác (vd DFD) có thể không thuộc kiểu nào trong số đó.')
-    return (verdict_card(video_fake, is_fake, cut), method_label, stats, out_path, df, gallery,
+    return (verdict_card(video_fake, is_fake, cut), why, why_detail, method_label, stats, out_path, df, gallery,
             reliability(run_name))
 
 
@@ -378,8 +541,8 @@ def pick_frames(score, n=6):
     return sorted(set(ks))
 
 
-def panel(crop, prob, thr):
-    """Ảnh mặt | bản đồ xác suất từng pixel (thang cố định 0-1) | vùng vượt ngưỡng."""
+def panel(crop, prob, thr, cam=None):
+    """Ảnh mặt | bản đồ xác suất từng pixel (thang cố định 0-1) | vùng vượt ngưỡng | Grad-CAM (nếu có)."""
     rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
     size = rgb.shape[0]
     heat = (PROB_CMAP(prob)[..., :3] * 255).astype(np.uint8)
@@ -389,7 +552,10 @@ def panel(crop, prob, thr):
     m = prob > thr
     over[m] = (0.5 * over[m] + 0.5 * np.array(COLOR[::-1])).astype(np.uint8)
     gap = np.full((size, 6, 3), 255, np.uint8)
-    return np.hstack([rgb, gap, heat, gap, over])
+    parts = [rgb, gap, heat, gap, over]
+    if cam is not None:
+        parts += [gap, cv2.cvtColor(gcam.overlay(crop, cam), cv2.COLOR_BGR2RGB)]
+    return np.hstack(parts)
 
 
 CSS = '.gradio-container {max-width: 1200px !important; margin: auto}'
@@ -420,6 +586,9 @@ with gr.Blocks(title='Phát hiện video giả mạo khuôn mặt') as app:
         with gr.Column(scale=5):
             verdict_out = gr.HTML('<div style="padding:16px;opacity:.6">Kết luận sẽ hiện '
                                   'ở đây sau khi phân tích.</div>')
+            why_out = gr.Markdown()
+            with gr.Accordion('Chi tiết kỹ thuật', open=False):
+                why_detail_out = gr.Markdown()
             stats_out = gr.Markdown()
             method_out = gr.Label(label='Gần giống kiểu giả mạo nào nhất (4 kiểu của FF++, '
                                         'trung bình các frame)', num_top_classes=4,
@@ -435,12 +604,13 @@ with gr.Blocks(title='Phát hiện video giả mạo khuôn mặt') as app:
         with gr.Tab('Khung hình tiêu biểu'):
             gallery_out = gr.Gallery(
                 label='Ảnh mặt | xác suất giả từng pixel (trắng = 0, xanh đậm = 1) | '
-                      'vùng vượt ngưỡng (đỏ)', columns=2, height='auto',
+                      'vùng vượt ngưỡng (đỏ) | Grad-CAM: đầu phân loại nhìn vào đâu (đỏ = góp nhiều '
+                      'vào "giả", chuẩn hoá theo từng ảnh)', columns=1, height='auto',
                 object_fit='contain')   # mặc định 'cover' cắt ảnh 3 ô, chỉ còn ô giữa
         with gr.Tab('Độ tin cậy của mô hình'):
             reliab_out = gr.Markdown('Chọn mô hình và phân tích một video để xem.')
     button.click(run, [video_in, model_in, cascade_in, frontal_in],
-                 [verdict_out, method_out, stats_out, video_out, plot_out, gallery_out,
+                 [verdict_out, why_out, why_detail_out, method_out, stats_out, video_out, plot_out, gallery_out,
                   reliab_out])
 
 if __name__ == '__main__':
