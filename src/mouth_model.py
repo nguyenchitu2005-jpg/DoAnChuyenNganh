@@ -48,6 +48,12 @@ EVAL = [('FF++ val', 'c23', 'data/index_b/val.csv', 'data/clips_dfd', None, 'val
          'data/index_celebdf/landmarks.csv', 'celebdf')]   # Celeb-DF chỉ để thử chéo, không train
 
 
+def set_pad(pad):
+    """Độ nới khung miệng; mô hình train với --pad khác 1,6 lưu 'pad' trong checkpoint."""
+    global PAD
+    PAD = pad
+
+
 def landmarks(extra=None):
     files = LANDMARKS + ([extra] if extra else [])
     lm = pd.concat([pd.read_csv(f) for f in files]).drop_duplicates('frame').set_index('frame')
@@ -71,9 +77,13 @@ def load_rows(csv_path, root, lm, methods=None):
 
 
 class Mouths(Dataset):
-    def __init__(self, rows, train):
+    def __init__(self, rows, train, compress=False):
         self.rows = rows
         aug = [A.HorizontalFlip(), A.RandomBrightnessContrast(0.1, 0.1)] if train else []
+        if train and compress:   # giả lập video nén mạnh (c40): mất chi tiết răng, môi
+            aug += [A.OneOf([A.ImageCompression(quality_range=(20, 70), p=1),
+                             A.Downscale(scale_range=(0.35, 0.7), p=1),
+                             A.GaussianBlur(sigma_limit=(0.5, 1.5), p=1)], p=0.5)]
         self.tf = A.Compose(aug + [A.Normalize(MEAN, STD), ToTensorV2()])
 
     def __len__(self):
@@ -128,7 +138,7 @@ def train(args, lm):
     sampler = WeightedRandomSampler(w, args.samples, generator=torch.Generator().manual_seed(0))
     print(len(rows), 'khung train,', sum(map(len, val.values())), 'khung val', flush=True)
     model = timm.create_model(args.arch, pretrained=True, num_classes=1).cuda()
-    dl = DataLoader(Mouths(rows, True), BS, sampler=sampler, num_workers=4, drop_last=True,
+    dl = DataLoader(Mouths(rows, True, args.compress), BS, sampler=sampler, num_workers=4, drop_last=True,
                     persistent_workers=True)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, 3e-4, total_steps=args.epochs * len(dl), pct_start=0.1)
@@ -149,7 +159,7 @@ def train(args, lm):
         print(f'epoch {epoch}: loss {loss.item():.3f}, AUC video val (trung bình c23/c40) {score:.4f}', flush=True)
         if score > best:
             best = score
-            torch.save({'model': model.state_dict(), 'epoch': epoch, 'methods': args.methods},
+            torch.save({'model': model.state_dict(), 'epoch': epoch, 'methods': args.methods, 'pad': PAD},
                        f'{args.out}/best.pt')
 
 
@@ -179,7 +189,10 @@ def main():
     ap.add_argument('--samples', type=int, default=115123, help='số mẫu mỗi epoch (như b1_dfd)')
     ap.add_argument('--train-sets', nargs='+', help='cặp csv thư_mục_ảnh thay tập train mặc định')
     ap.add_argument('--train-landmarks', help='landmarks.csv cho ảnh của --train-sets')
+    ap.add_argument('--compress', action='store_true', help='tăng cường kiểu nén: JPEG / thu nhỏ / làm mờ')
+    ap.add_argument('--pad', type=float, default=PAD, help='nới khung miệng MediaPipe (lưu trong checkpoint)')
     args = ap.parse_args()
+    set_pad(args.pad)
     if args.export:
         return export()
     args.out = f'runs/{args.name}'

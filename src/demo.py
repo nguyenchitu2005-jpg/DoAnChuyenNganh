@@ -8,7 +8,7 @@ mức video của evaluate.py trên dữ liệu đã cắt theo đoạn chính d
 (đọc từ runs/<mô hình>/eval_*.json) gần khớp với cách demo kết luận.
 Mặc định là cách 1 (src/mouth_model.py): xác suất giả = trung bình b1_dfd và mô hình miệng
 runs/mouth_even (train trên FF++ 32 khung cách đều; khung miệng MediaPipe trên ảnh mặt 224, như
-lúc train), ngưỡng 0,684 chọn trên val; tô vùng dùng b1_diff.
+lúc train), miệng chấm gốc + lật, ngưỡng 0,657 chọn trên val; tô vùng dùng b1_diff.
 """
 import glob
 import json
@@ -43,7 +43,7 @@ DEFAULT_RUN = FUSION
 SEG_RUN = 'b1_diff'      # cách 1 lấy vùng tô từ mô hình này (nếu đã có runs/b1_diff/best.pt)
 # 27/11: runs/mouth (FF++ 4×8 khung liên tiếp, ngưỡng 0,671) → runs/mouth_even (32 khung cách đều)
 MOUTH_RUN = 'runs/mouth_even'
-FUSION_THR = 0.684      # chọn trên FF++ val c23 + c40, mặt chấm gốc + lật như predict()
+FUSION_THR = 0.657      # chọn trên FF++ val c23 + c40, mặt và miệng đều chấm gốc + lật (src/mouth_fusion.py, cách B)
 # thí nghiệm trung gian, không đưa lên demo (vẫn xem được số trên trang kết quả)
 HIDDEN = {'b1_diff', 'b1_multitask', 'b1_nt','b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
 MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 224) khi MediaPipe không thấy mặt
@@ -110,7 +110,7 @@ def get_model(run):
 @torch.no_grad()
 def mouth_probs(crops, device):
     """Xác suất giả của mô hình miệng cho từng ảnh mặt 224 (BGR): cắt miệng như
-    mouth_model.load_rows (khung MediaPipe nới 1,6 lần, phóng lên 128).
+    mouth_model.load_rows (khung MediaPipe nới 1,6 lần, phóng lên 128), trung bình ảnh gốc và ảnh lật ngang.
     Trả thêm hàng điểm mốc MediaPipe mỗi ảnh (None nếu không thấy mặt) để giải thích theo vùng."""
     tf = mouth_model.Mouths([], False).tf
     xs, rows = [], []
@@ -125,7 +125,10 @@ def mouth_probs(crops, device):
     out = []
     for k in range(0, len(xs), 64):
         with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == 'cuda'):
-            out.append(torch.sigmoid(_models['mouth'](torch.stack(xs[k:k + 64]).to(device)).float()[:, 0]))
+            x = torch.stack(xs[k:k + 64]).to(device)
+            # gốc + lật ngang, như cách B của mouth_fusion.py
+            out.append((torch.sigmoid(_models['mouth'](x).float()[:, 0])
+                        + torch.sigmoid(_models['mouth'](torch.flip(x, dims=[3])).float()[:, 0])) / 2)
     return torch.cat(out).cpu().numpy(), rows
 
 
