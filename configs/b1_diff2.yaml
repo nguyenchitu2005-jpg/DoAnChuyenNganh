@@ -1,0 +1,27 @@
+# Hướng 1 (2/12): như b1_diff (fine-tune 2 epoch từ b1_dfd epoch 15, máy nhà) nhưng
+# - mask chênh lệch lần 2 (data/index_bd2: ngưỡng theo kiểu, làm mờ σ4, lấp lỗ; NT giữ 29% vùng mask cũ thay vì 16%)
+# - tốc độ học 5e-5 thay 2e-5 (b1_diff gần như không đổi giữa epoch 1 và 2)
+# - trọng số Dice 2 để chịu tô hết vùng nhỏ (b1_diff: NT precision 0,61 nhưng recall 0,42).
+# Chỉ dùng cho phần tô vùng của demo.
+name: b1_diff2
+arch: swin_upernet
+encoder: openmmlab/upernet-swin-tiny
+data_root: data/clips_dfd
+index_dir: data/index_bd2
+image_size: 224
+batch_size: 16
+epochs: 2              # train trên máy nhà (RTX 3050, ~1 giờ 20 phút train + ~1 giờ 40 phút val mỗi epoch)
+lr: 5.0e-5
+weight_decay: 0.05
+grad_clip: 1.0
+bce_weight: 1.0
+dice_weight: 2.0
+threshold: 0.5
+seed: 0
+num_workers: 4
+multitask: true
+bin_weight: 0.5
+cls_weight: 0.5
+mix_c40: true
+samples_per_epoch: 115123
+init: runs/b1_dfd/best.pt

@@ -27,10 +27,15 @@ from preprocess import cut_square, read_frames
 FF = 'data/FaceForensics'
 ROOTS = ['data/clips_dfd', 'data/clips_dfd_c40']
 METHODS = ['Deepfakes', 'Face2Face', 'FaceSwap', 'NeuralTextures']
-THRESHOLD = 12      # trên d đã làm mờ (0-255); chọn bằng --stats
+# trên d đã làm mờ (0-255), chọn bằng --stats: nhiễu nén ngoài mặt p99 ≈ 6–8 ở mọi kiểu, còn độ chênh trong mặt
+# của Face2Face / NeuralTextures nhỏ (trung vị 7 / 5) nên ngưỡng 12 cũ chỉ giữ 26% / 16% vùng (lần 1, 24/11)
+THRESHOLD = {'Deepfakes': 12, 'Face2Face': 9, 'FaceSwap': 10, 'NeuralTextures': 9}
+# lần 2 (2/12): ngưỡng theo kiểu + SMOOTH + lấp lỗ → thư mục / index mới; lần 1 (ngưỡng 12) ở masks_diff, index_bd (b1_diff)
+MASK_DIR, INDEX_OUT = 'masks_diff2', 'data/index_bd2'
+SMOOTH = 4          # σ làm mờ thêm ở ảnh 224 trước khi so ngưỡng: vùng liền mạch, bỏ đốm nhiễu nén trên da (2/12)
 BLUR = 7
 GROW = 15           # px ở ảnh 224
-K3, K7 = np.ones((3, 3), np.uint8), np.ones((7, 7), np.uint8)
+K3, K11 = np.ones((3, 3), np.uint8), np.ones((11, 11), np.uint8)
 
 
 def videos():
@@ -65,11 +70,18 @@ def diff_maps(method, vid):
     return out
 
 
-def make_mask(d, old):
+def fill_holes(m):
+    """Lấp lỗ bên trong vùng (vùng nền không chạm viền ảnh)."""
+    ff = np.pad(m, 1).copy()
+    cv2.floodFill(ff, None, (0, 0), 2)
+    return np.where(ff[1:-1, 1:-1] == 2, 0, 1).astype(np.uint8)
+
+
+def make_mask(d, old, method):
     near = cv2.dilate(old.astype(np.uint8), np.ones((2 * GROW + 1,) * 2, np.uint8)) > 0
-    m = ((d > THRESHOLD) & near).astype(np.uint8)
-    m = cv2.morphologyEx(cv2.morphologyEx(m, cv2.MORPH_OPEN, K3), cv2.MORPH_CLOSE, K7)
-    return m
+    m = ((cv2.GaussianBlur(d, (0, 0), SMOOTH) > THRESHOLD[method]) & near).astype(np.uint8)
+    m = cv2.morphologyEx(cv2.morphologyEx(m, cv2.MORPH_OPEN, K3), cv2.MORPH_CLOSE, K11)
+    return fill_holes(m) & near
 
 
 def work(args):
@@ -80,9 +92,9 @@ def work(args):
         return method, vid, {}, repr(e)
     area = {}
     for name, (d, old) in maps.items():
-        m = make_mask(d, old)
+        m = make_mask(d, old, method)
         for root in ROOTS:
-            out = f'{root}/manipulated_sequences/{method}/masks_diff/{vid}'
+            out = f'{root}/manipulated_sequences/{method}/{MASK_DIR}/{vid}'
             os.makedirs(out, exist_ok=True)
             cv2.imwrite(f'{out}/{name}', m * 255)
         area[name] = (float(m.mean()), float(old.mean()))
@@ -102,11 +114,11 @@ def stats(n):
                 near = cv2.dilate(old.astype(np.uint8), np.ones((2 * GROW + 1,) * 2, np.uint8)) > 0
                 rows.append({'kiểu': m, 'nhiễu p99': np.percentile(d[~near], 99) if (~near).any() else np.nan,
                              'trong mask p50': np.percentile(d[old], 50), 'trong mask p90': np.percentile(d[old], 90),
-                             'mask mới / mask cũ': make_mask(d, old).sum() / max(old.sum(), 1)})
-                if k == 0 and len(tiles) < 4 * len(METHODS):
+                             'mask mới / mask cũ': make_mask(d, old, m).sum() / max(old.sum(), 1)})
+                if k == 0 and len(tiles) < 4 * (METHODS.index(m) + 1):   # 4 ảnh mỗi kiểu
                     folder = f'{ROOTS[0]}/manipulated_sequences/{m}'
                     img = cv2.imread(f'{folder}/frames/{vid}/{name}')
-                    new = make_mask(d, old).astype(bool)
+                    new = make_mask(d, old, m).astype(bool)
                     a, b = img.copy(), img.copy()
                     a[old] = (0.5 * a[old] + [0, 0, 110]).astype(np.uint8)
                     b[new] = (0.5 * b[new] + [0, 0, 110]).astype(np.uint8)
@@ -120,15 +132,15 @@ def stats(n):
 
 def build_index(done):
     for suffix in ('', '_c40'):
-        os.makedirs(f'data/index_bd{suffix}', exist_ok=True)
+        os.makedirs(f'{INDEX_OUT}{suffix}', exist_ok=True)
         for f in glob.glob(f'data/index_b{suffix}/*.csv'):
             df = pd.read_csv(f, dtype=str, keep_default_na=False)
             if 'mask' in df.columns:
-                new = df['mask'].str.replace('/masks/', '/masks_diff/', regex=False)
+                new = df['mask'].str.replace('/masks/', f'/{MASK_DIR}/', regex=False)
                 ok = df['mask'].isin(done) & df.method.isin(METHODS)
                 df.loc[ok, 'mask'] = new[ok]
                 print(f, f'{ok.sum()} / {(df.method.isin(METHODS)).sum()} khung FF++ giả dùng mask chênh lệch')
-            df.to_csv(f'data/index_bd{suffix}/{os.path.basename(f)}', index=False)
+            df.to_csv(f'{INDEX_OUT}{suffix}/{os.path.basename(f)}', index=False)
 
 
 def main():
@@ -140,7 +152,7 @@ def main():
         return stats(args.stats)
     # chạy lại: bỏ qua video đã đủ mask (masks_diff có đủ số khung như boxes.json)
     todo = [(m, v) for m, v in videos() if len(glob.glob(
-        f'{ROOTS[1]}/manipulated_sequences/{m}/masks_diff/{v}/*.png')) < len(json.load(open(
+        f'{ROOTS[1]}/manipulated_sequences/{m}/{MASK_DIR}/{v}/*.png')) < len(json.load(open(
             f'{ROOTS[0]}/manipulated_sequences/{m}/frames/{v}/boxes.json', encoding='utf-8')))]
     ratio, errors = [], []
     with Pool(args.workers) as pool:
@@ -153,8 +165,8 @@ def main():
         r = pd.DataFrame(ratio, columns=['kiểu', 'mới', 'cũ'])
         print((r.groupby('kiểu').mean() * 100).round(1).rename(columns=lambda c: f'diện tích mask {c} (%)').to_string())
     # ghi index theo file có trên đĩa ở cả hai thư mục c23 / c40
-    done = {p.replace('\\', '/').split(ROOTS[1] + '/', 1)[1].replace('/masks_diff/', '/masks/')
-            for p in glob.glob(f'{ROOTS[1]}/manipulated_sequences/*/masks_diff/*/*.png')
+    done = {p.replace('\\', '/').split(ROOTS[1] + '/', 1)[1].replace(f'/{MASK_DIR}/', '/masks/')
+            for p in glob.glob(f'{ROOTS[1]}/manipulated_sequences/*/{MASK_DIR}/*/*.png')
             if os.path.isfile(p.replace(ROOTS[1], ROOTS[0], 1))}
     build_index(done)
 
