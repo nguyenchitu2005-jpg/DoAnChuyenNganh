@@ -53,6 +53,7 @@ MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 22
 REGION_COLS = {'miệng': [3], 'mắt': [7, 11], 'mũi': [15]}
 PANEL_TITLES = ['Ảnh khuôn mặt', 'Mức nghi ngờ từng điểm', 'Vùng nghi bị sửa', 'Chỗ mô hình để ý']
 CAM_FRAMES = 32        # số khung (cách đều, chính diện) tính Grad-CAM để giải thích
+OUT_SIDE = 960         # cạnh dài tối đa của video kết quả: VP8 của OpenCV ~380 ms/khung ở 1080p, ~120 ms ở 960×540
 FF = 'data/FaceForensics'
 EXAMPLES = [p for p in [f'{FF}/original_sequences/youtube/c23/videos/953.mp4'] + [
     f'{FF}/manipulated_sequences/{m}/c23/videos/953_974.mp4'
@@ -390,11 +391,13 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
     fake_t = np.full(len(frames), np.nan)
     out_path = os.path.join(tempfile.mkdtemp(), 'ket_qua.webm')
     h, w = frames[0].shape[:2]
+    s = min(1.0, OUT_SIDE / max(h, w))   # chỉ thu nhỏ video hiển thị; mô hình đã cắt mặt từ khung gốc
+    w, h = 2 * round(w * s / 2), 2 * round(h * s / 2)
     # OpenCV pip không ghi được H.264; VP8/WebM thì trình duyệt phát được
     writer = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*'VP80'), fps, (w, h))
     idx = {i: k for k, i in enumerate(found)}
     for i, f in enumerate(progress.tqdm(frames, desc='Ghi video kết quả')):
-        f = f.copy()
+        f = cv2.resize(f, (w, h), interpolation=cv2.INTER_AREA) if s < 1 else f.copy()
         if i in idx:
             k = idx[i]
             fake_t[i] = fake_s[k]
@@ -402,10 +405,11 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
             # frame mặt nghiêng không được tính vào kết luận nên cũng không tô
             show = not cascade or (is_fake and frontal[k] and fake_s[k] >= cut)
             area[i] = (masks_s[k] > thr).mean() if show else 0
-            x1, y1, x2, y2 = boxes[i].astype(int)
+            box = boxes[i] * s
+            x1, y1, x2, y2 = box.astype(int)
             box_color = GREY if not frontal[k] else COLOR if fake_s[k] >= cut else GREEN
             if show:
-                mask = paste_back(masks_s[k], boxes[i], f.shape) > thr
+                mask = paste_back(masks_s[k], box, f.shape) > thr
                 f[mask] = (0.65 * f[mask] + 0.35 * np.array(COLOR)).astype(np.uint8)
                 contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL,
                                                cv2.CHAIN_APPROX_SIMPLE)
