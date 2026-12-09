@@ -1,7 +1,8 @@
-# b1_dfd_even: như b1_dfd.yaml, chỉ khác FF++ train lấy 32 khung cách đều (data/faces, như mouth_even)
-# thay 4 đoạn × 8 khung liên tiếp. DFD train, val, test, dfd giữ nguyên ảnh của index_b
-# (src/build_index_even.py → data/index_be). Ảnh FF++ train có tiền tố even/ (trùng tên với ảnh 4×8):
-# Kaggle chép vào /tmp/faces*/even/ (thêm Input ffpp-faces-c23, ffpp-faces-c40, ffpp-even-index).
+# b1_dfd_even: như b1_dfd.yaml, chỉ khác train (FF++ và DFD, cùng các video) lấy 32 khung cách đều
+# (data/faces, như mouth_even) thay 4 đoạn × 8 khung liên tiếp. val, test, dfd giữ nguyên ảnh của index_b
+# (src/build_index_even.py → data/index_be). Ảnh train có tiền tố even/ (trùng tên với ảnh 4×8):
+# Kaggle chép vào /tmp/faces*/even/ (thêm Input ffpp-faces-c23, ffpp-faces-c40, ffpp-faces-c23-dfdeven,
+# ffpp-faces-c40-dfdeven, ffpp-even-index2).
 name: b1_dfd_even
 arch: swin_upernet
 encoder: openmmlab/upernet-swin-tiny   # checkpoint ADE20K của Hugging Face
