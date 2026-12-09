@@ -1,0 +1,25 @@
+# b1_dfd_even: như b1_dfd.yaml, chỉ khác FF++ train lấy 32 khung cách đều (data/faces, như mouth_even)
+# thay 4 đoạn × 8 khung liên tiếp. DFD train, val, test, dfd giữ nguyên ảnh của index_b
+# (src/build_index_even.py → data/index_be). Ảnh FF++ train có tiền tố even/ (trùng tên với ảnh 4×8):
+# Kaggle chép vào /tmp/faces*/even/ (thêm Input ffpp-faces-c23, ffpp-faces-c40, ffpp-even-index).
+name: b1_dfd_even
+arch: swin_upernet
+encoder: openmmlab/upernet-swin-tiny   # checkpoint ADE20K của Hugging Face
+data_root: data/clips_dfd
+index_dir: data/index_be
+image_size: 224
+batch_size: 16
+epochs: 30
+lr: 1.0e-4             # OneCycleLR: warmup 5% số bước rồi giảm theo cosine
+weight_decay: 0.05     # mức Swin gốc dùng
+grad_clip: 1.0
+bce_weight: 1.0        # L_seg = BCE + Dice
+dice_weight: 1.0
+threshold: 0.5         # ngưỡng pixel khi đánh giá
+seed: 0
+num_workers: 4
+multitask: true        # thêm đầu nhị phân + đầu 5 lớp trên đặc trưng 1/32 của Swin
+bin_weight: 0.5        # λ1
+cls_weight: 0.5        # λ2
+mix_c40: true          # thêm ảnh c40 của cùng các video
+samples_per_epoch: 115123   # giữ số bước như B1 (cùng ngân sách tính toán), DFD ≈ 20% khung train
