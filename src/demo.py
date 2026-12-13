@@ -49,7 +49,7 @@ SEG_RUN = 'b1_diff'      # cách 1 lấy vùng tô từ mô hình này (nếu đ
 MOUTH_RUN = 'runs/mouth_even'
 FUSION_THR = 0.610      # chọn trên FF++ val c23 + c40, mặt và miệng đều chấm gốc + lật (src/mouth_fusion.py, cách B)
 # thí nghiệm trung gian, không đưa lên demo (vẫn xem được số trên trang kết quả)
-HIDDEN = {'b1_diff', 'b1_multitask', 'b1_nt','b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
+HIDDEN = {'b1_diff', 'b1_diff2', 'b1_diff30', 'b1_multitask', 'b1_nt', 'b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
 MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 224) khi MediaPipe không thấy mặt
 # vị trí khung (x1,y1,x2,y2) trong hàng face_landmarks.analyse: yaw,pitch,roll, miệng, mắt trái, mắt phải, mũi
 REGION_COLS = {'miệng': [3], 'mắt': [7, 11], 'mũi': [15]}
