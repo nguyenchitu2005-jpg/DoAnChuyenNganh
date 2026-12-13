@@ -6,9 +6,9 @@ preprocess.py). Kết luận cả video = trung bình xác suất giả của đ
 frame có mặt chính diện (|yaw| < ~30°, preprocess.FRONTAL_RATIO), ngưỡng 0,5: như cách tính
 mức video của evaluate.py trên dữ liệu đã cắt theo đoạn chính diện, nên bảng độ tin cậy
 (đọc từ runs/<mô hình>/eval_*.json) gần khớp với cách demo kết luận.
-Mặc định là cách 1 (src/mouth_model.py): xác suất giả = trung bình b1_dfd và mô hình miệng
-runs/mouth_even (train trên FF++ 32 khung cách đều; khung miệng MediaPipe trên ảnh mặt 224, như
-lúc train), miệng chấm gốc + lật, ngưỡng 0,657 chọn trên val; tô vùng dùng b1_diff.
+Mặc định là cách 1 (src/mouth_model.py): xác suất giả = trung bình b1_dfd_even (cả mặt) và mô hình
+miệng runs/mouth_even (đều train trên 32 khung cách đều; khung miệng MediaPipe trên ảnh mặt 224, như
+lúc train), cả hai chấm gốc + lật, ngưỡng 0,610 chọn trên val; tô vùng dùng b1_diff.
 """
 import glob
 import json
@@ -40,12 +40,14 @@ GREEN = (71, 118, 6)   # BGR, xanh #067647 của "Thật"
 GREY = (150, 150, 150)
 INK = (40, 24, 16)     # BGR, nền nhãn chữ trên video (#101828)
 CLASS_NAMES = ['Thật', 'Deepfakes', 'Face2Face', 'FaceSwap', 'NeuralTextures']
-FUSION = 'b1_dfd+mouth_even'  # cách 1: b1_dfd + mô hình miệng (<MOUTH_RUN>/demo_fusion.json)
+# 13/12: b1_dfd (ngưỡng 0,657) → b1_dfd_even (32 khung cách đều): Celeb-DF, DFD tốt hơn
+FACE_RUN = 'b1_dfd_even'
+FUSION = f'{FACE_RUN}+mouth_even'  # cách 1: mô hình mặt + mô hình miệng (runs/<FACE_RUN>/demo_fusion.json)
 DEFAULT_RUN = FUSION
 SEG_RUN = 'b1_diff'      # cách 1 lấy vùng tô từ mô hình này (nếu đã có runs/b1_diff/best.pt)
 # 27/11: runs/mouth (FF++ 4×8 khung liên tiếp, ngưỡng 0,671) → runs/mouth_even (32 khung cách đều)
 MOUTH_RUN = 'runs/mouth_even'
-FUSION_THR = 0.657      # chọn trên FF++ val c23 + c40, mặt và miệng đều chấm gốc + lật (src/mouth_fusion.py, cách B)
+FUSION_THR = 0.610      # chọn trên FF++ val c23 + c40, mặt và miệng đều chấm gốc + lật (src/mouth_fusion.py, cách B)
 # thí nghiệm trung gian, không đưa lên demo (vẫn xem được số trên trang kết quả)
 HIDDEN = {'b1_diff', 'b1_multitask', 'b1_nt','b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
 MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 224) khi MediaPipe không thấy mặt
@@ -85,7 +87,7 @@ def list_models():
             with open(os.path.join(os.path.dirname(p), 'history.jsonl'), encoding='utf-8') as f:
                 labels[run] = f'{run} (đang train, đã {sum(1 for _ in f)} epoch)'
         out[f'{labels[run]}  [{run}]'] = run
-    if os.path.isfile(f'{MOUTH_RUN}/best.pt') and 'b1_dfd' in out.values():
+    if os.path.isfile(f'{MOUTH_RUN}/best.pt') and FACE_RUN in out.values():
         out['Cách 1: cả khuôn mặt + vùng miệng (mặc định)'] = FUSION
     # mô hình mặc định đứng đầu danh sách
     return dict(sorted(out.items(), key=lambda kv: kv[1] != DEFAULT_RUN))
@@ -100,9 +102,9 @@ def get_model(run):
         if 'mouth' not in _models:
             m = timm.create_model('efficientnet_b0', pretrained=False, num_classes=1)
             m.load_state_dict(torch.load(f'{MOUTH_RUN}/best.pt', map_location='cpu', weights_only=False)['model'])
-            _models['mouth'] = m.to(get_model('b1_dfd')[3]).eval()
+            _models['mouth'] = m.to(get_model(FACE_RUN)[3]).eval()
             face_landmarks.init()
-        return get_model('b1_dfd')
+        return get_model(FACE_RUN)
     if run not in _models:
         _models[run] = load_checkpoint(f'runs/{run}/best.pt')
     if preprocess._detector is None:
@@ -258,7 +260,7 @@ def explain(is_fake, video_fake, cut, t, over, face_v, mouth_v, cam_focus, seg_f
     if run is not None:
         detail.append(f'- Đoạn vượt ngưỡng liên tục dài nhất: giây {vn(run[0])}–{vn(run[1])} ({run[2]} khung).')
     if face_v is not None:
-        detail.append(f'- Mô hình cả mặt (b1_dfd, chấm ảnh gốc + ảnh lật): {pct(face_v)} · mô hình vùng miệng '
+        detail.append(f'- Mô hình cả mặt ({FACE_RUN}, chấm ảnh gốc + ảnh lật): {pct(face_v)} · mô hình vùng miệng '
                       f'(EfficientNet-B0, ảnh gốc + ảnh lật): {pct(mouth_v)}; kết luận lấy trung bình hai bên.')
     if cam_focus:
         detail.append(f'- Grad-CAM của mô hình mặt{" (các khung bị cho là giả)" if is_fake else ""}: '
@@ -309,8 +311,8 @@ def paste_back(prob, box, shape):
 @torch.no_grad()
 def predict(crops, model, device, size):
     """Mask xác suất (N,H,W), xác suất giả (N,) và xác suất 5 lớp (N,5) cho từng ảnh mặt.
-    Mỗi ảnh chấm 2 lần (gốc và lật ngang) rồi lấy trung bình: b1_dfd tăng khoảng 1 điểm acc
-    cân bằng trên FF++, DFD, Celeb-DF (runs/b1_dfd/tta_median.csv)."""
+    Mỗi ảnh chấm 2 lần (gốc và lật ngang) rồi lấy trung bình, như lúc chọn ngưỡng
+    (runs/<mô hình>/tta_median.csv)."""
     tf = eval_transform(size)
     masks, fake, cls = [], [], []
     for k in range(0, len(crops), 32):
@@ -377,7 +379,7 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
         cut, prob_name = FUSION_THR, 'Điểm nghi giả (trung bình mặt + miệng)'
         if os.path.isfile(f'runs/{SEG_RUN}/best.pt'):
             # vùng tô lấy từ b1_diff (học mask chênh lệch): mask FF++ của NeuralTextures/Face2Face
-            # phủ cả mặt nên b1_dfd tô cả mặt; kết luận thật/giả vẫn theo cách 1 ở trên
+            # phủ cả mặt nên FACE_RUN tô cả mặt; kết luận thật/giả vẫn theo cách 1 ở trên
             progress(0.7, desc='Mô hình tô vùng')
             masks = predict(crops, get_model(SEG_RUN)[0], device, size)[0]
     # kết luận dùng xác suất gốc (như evaluate.py); hiển thị dùng bản làm trơn 5 frame
@@ -428,7 +430,7 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
     series = [(prob_name, fake_t), (f'Ngưỡng kết luận ({vn(100 * cut)})', np.full(len(frames), cut)),
               ('Diện tích vùng tô (% ảnh mặt)', area)]
     if face is not None:   # tách đóng góp hai mô hình (làm trơn như đường chính)
-        for name, p in (('Mô hình cả mặt (b1_dfd)', face), ('Mô hình vùng miệng', mouth)):
+        for name, p in ((f'Mô hình cả mặt ({FACE_RUN})', face), ('Mô hình vùng miệng', mouth)):
             v = np.full(len(frames), np.nan)
             v[found] = uniform_filter1d(p, SMOOTH, mode='nearest')
             series.append((name, v))
@@ -477,9 +479,10 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
         len(frames), len(found), int(frontal.sum()), 'mặt chính diện ' if frontal_only else '',
         pct(float((fake[frontal] >= cut).mean()), 0), vn(100 * cut))
     if run_name == FUSION:
-        stats += ('\n\nĐiểm nghi giả = trung bình mô hình cả khuôn mặt (b1_dfd) và mô hình chỉ nhìn '
+        stats += ('\n\nĐiểm nghi giả = trung bình mô hình cả khuôn mặt ({}) và mô hình chỉ nhìn '
                   'vùng miệng; ngưỡng {} chọn trên tập val. Vùng tô đỏ do {} dự đoán.').format(
-            vn(100 * cut), 'b1_diff (học vùng thực sự bị sửa)' if os.path.isfile(f'runs/{SEG_RUN}/best.pt') else 'b1_dfd')
+            FACE_RUN, vn(100 * cut),
+            'b1_diff (học vùng thực sự bị sửa)' if os.path.isfile(f'runs/{SEG_RUN}/best.pt') else FACE_RUN)
     if is_fake:
         stats += ('\n\nKiểu giả mạo bên dưới chỉ là kiểu **gần giống nhất** trong 4 kiểu của FF++; '
                   'deepfake từ nguồn khác (vd DFD) có thể không thuộc kiểu nào trong số đó.')
@@ -507,14 +510,15 @@ border-radius:12px;padding:16px 20px">
 def reliability(run_name):
     """Bảng độ chính xác mức video của chính mô hình này trên các tập test."""
     if run_name == FUSION:
-        with open(f'{MOUTH_RUN}/demo_fusion.json', encoding='utf-8') as fh:
+        with open(f'runs/{FACE_RUN}/demo_fusion.json', encoding='utf-8') as fh:
             d = json.load(fh)
         return '\n'.join([
             '| Tập kiểm tra | Nhận đúng video thật | Nhận đúng video giả | Độ chính xác cân bằng | AUC |',
             '| --- | --- | --- | --- | --- |',
             *[f"| {r['set']} | {pct(r['real'])} | {pct(r['fake'])} | {pct(r['bal'])} | {vn(r['auc'], 3)} |"
               for r in d['rows']],
-            '', 'Cách 1 (mặt b1_dfd + vùng miệng), ngưỡng {}. Học từ FF++ và một phần DFD; '
+            '', f'Cách 1 (mặt {FACE_RUN} + vùng miệng), ngưỡng '
+                '{}. Học từ FF++ và một phần DFD; '
                 'Celeb-DF chưa từng train. Video do AI tạo trọn vẹn, filter làm đẹp hoặc deepfake '
                 'từ công cụ khác có thể bị bỏ sót hoặc kết luận sai.'.format(vn(100 * d['threshold']))])
     rows = []
