@@ -13,11 +13,13 @@ SETS = [('FF++ test', 'test', 'c23'), ('FF++ test', 'test', 'c40'), ('DFD test',
 
 
 def videos(ckpt, split, comp):
+    """Bảng mức video (xác suất trung bình, nhãn) của một checkpoint trên split và mức nén."""
     p, y, v = load(ckpt, split, comp, False)
     return pd.DataFrame({'p': p, 'y': y, 'v': v}).groupby('v').agg(p=('p', 'mean'), y=('y', 'first'))
 
 
 def main():
+    """Chấm b1_dfd và các checkpoint truyền vào ở ngưỡng 0,5 và ngưỡng chọn trên FF++ val."""
     rows = []
     for ckpt in ['runs/b1_dfd/best.pt'] + sys.argv[1:]:
         val = pd.concat([videos(ckpt, 'val', c) for c in ('c23', 'c40')])

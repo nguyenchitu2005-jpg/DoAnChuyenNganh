@@ -24,6 +24,7 @@ WEIGHTS = np.round(np.arange(0.2, 0.81, 0.1), 1)
 
 
 def mouth_frames(run, model, name, comp, csv, root, extra, flip):
+    """Xác suất giả từng khung của mô hình miệng (gốc hoặc lật), tính một lần rồi lưu .npz."""
     path = f'{run}/frame_probs{"_flip" if flip else ""}_{SPLIT[name]}_{comp}.npz'
     if not os.path.isfile(path):
         rows = mm.load_rows(csv, root, mm.landmarks(extra))
@@ -38,6 +39,7 @@ def mouth_frames(run, model, name, comp, csv, root, extra, flip):
 
 
 def video_table(run):
+    """Bảng mức video cho mọi tập đánh giá: cột 'mặt', 'miệng', 'miệng_tta' (gốc + lật) và nhãn y."""
     mm.set_pad(torch.load(f'{run}/best.pt', map_location='cpu', weights_only=False).get('pad', 1.6))
     model = None
     out = {}
@@ -59,6 +61,7 @@ def video_table(run):
 
 
 def main():
+    """So các cách gộp A/B/C cho từng run miệng, ghi <run>/fusion_variants.csv."""
     for run in sys.argv[1:]:
         sets = video_table(run)
         val = [sets[('FF++ val', c)] for c in ('c23', 'c40')]

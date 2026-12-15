@@ -98,6 +98,8 @@ _models = {}
 
 
 def get_model(run):
+    """Nạp (và giữ trong bộ nhớ) mô hình của `run`; FUSION nạp thêm mô hình miệng và MediaPipe.
+    Trả về (model, cfg, checkpoint, device) của mô hình mặt."""
     if run == FUSION:
         if 'mouth' not in _models:
             m = timm.create_model('efficientnet_b0', pretrained=False, num_classes=1)
@@ -190,6 +192,7 @@ def vn(x, d=1):
 
 
 def pct(p, d=1):
+    """Phần trăm kiểu Việt Nam, vd 0.257 → "25,7%"."""
     return vn(100 * p, d) + '%'
 
 
@@ -201,6 +204,7 @@ def points(p, cut):
 
 
 def focus_text(focus):
+    """Chuỗi vùng mặt xếp theo mức chú ý giảm dần, vd "miệng 2,1×, mắt 1,3×"."""
     order = sorted(focus.items(), key=lambda kv: -kv[1])
     return ', '.join(f'{n} {vn(v)}×' for n, v in order)
 
@@ -215,11 +219,13 @@ def main_region(focus):
 
 
 def certainty(p, cut):
+    """Mức chắc chắn bằng chữ theo khoảng cách từ điểm p tới ngưỡng cut."""
     d = abs(p - cut)
     return 'gần ngưỡng, kém chắc chắn' if d < 0.10 else 'khá chắc chắn' if d < 0.25 else 'rất chắc chắn'
 
 
 def tenths(frac):
+    """Tỉ lệ bằng chữ làm tròn tới phần mười: "không có", "dưới 1/10", "khoảng 3/10", "tất cả"."""
     n = int(round(10 * frac))
     return ('không có' if frac == 0 else 'dưới 1/10' if n == 0 else 'tất cả' if frac == 1
             else f'khoảng {n}/10')
@@ -277,6 +283,7 @@ def explain(is_fake, video_fake, cut, t, over, face_v, mouth_v, cam_focus, seg_f
 
 
 def read_video(path):
+    """Đọc tối đa MAX_FRAMES khung cách đều của video. Trả về (danh sách khung BGR, fps sau khi lấy thưa)."""
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 25
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -334,6 +341,8 @@ def predict(crops, model, device, size):
 
 
 def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
+    """Xử lý một video cho giao diện: phát hiện mặt, chấm từng khung, tô vùng, kết luận cả video,
+    và dựng video kết quả, bảng, ảnh mẫu cho các ô đầu ra của Gradio."""
     if not video:
         raise gr.Error('Hãy tải lên một video hoặc chọn một video mẫu.')
     run_name = MODELS[model_label]
@@ -461,6 +470,7 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
                   None if mouth is None else float(mouth[frontal].mean()), cam_focus, seg_focus, seg_area)
 
     def caption(k):
+        """Chú thích một ảnh mẫu: thời điểm, điểm nghi giả (mặt, miệng) và diện tích vùng tô."""
         s = 'Giây {} · {} điểm nghi giả'.format(vn(t[found[k]]), vn(100 * fake_s[k], 0))
         if face is not None:
             s += ' (mặt {} · miệng {})'.format(vn(100 * face[k], 0), vn(100 * mouth[k], 0))
@@ -491,6 +501,7 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
 
 
 def verdict_card(p, is_fake, cut=0.5):
+    """Thẻ HTML kết luận cả video: Thật/Giả mạo, mức chắc chắn và thanh điểm có vạch ngưỡng."""
     color, bg, word = ('#b42318', '#fef3f2', 'Giả mạo') if is_fake else ('#067647', '#ecfdf3', 'Thật')
     # thanh điểm: vạch đen = ngưỡng kết luận
     return f'''<div style="border:1px solid {color}33;background:{bg};color:#101828;
@@ -588,6 +599,7 @@ def panel(crop, prob, thr, cam=None):
 
 
 def _font(size=15):
+    """Font TrueType có dấu tiếng Việt (Segoe UI hoặc Arial); không có thì dùng font mặc định."""
     for name in ('segoeui.ttf', 'arial.ttf'):   # có dấu tiếng Việt
         try:
             return ImageFont.truetype(name, size)

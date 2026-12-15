@@ -39,6 +39,7 @@ K3, K11 = np.ones((3, 3), np.uint8), np.ones((11, 11), np.uint8)
 
 
 def videos():
+    """Danh sách (phương pháp, tên video) của mọi video FF++ giả cần làm mask."""
     return [(m, os.path.basename(d)) for m in METHODS
             for d in sorted(glob.glob(f'{ROOTS[0]}/manipulated_sequences/{m}/frames/*'))]
 
@@ -78,6 +79,8 @@ def fill_holes(m):
 
 
 def make_mask(d, old, method):
+    """Mask mới từ bản đồ chênh lệch `d`: làm mờ, lấy ngưỡng theo phương pháp, chỉ giữ phần gần
+    mask cũ `old`, rồi mở/đóng hình thái học và lấp lỗ."""
     near = cv2.dilate(old.astype(np.uint8), np.ones((2 * GROW + 1,) * 2, np.uint8)) > 0
     m = ((cv2.GaussianBlur(d, (0, 0), SMOOTH) > THRESHOLD[method]) & near).astype(np.uint8)
     m = cv2.morphologyEx(cv2.morphologyEx(m, cv2.MORPH_OPEN, K3), cv2.MORPH_CLOSE, K11)
@@ -85,6 +88,8 @@ def make_mask(d, old, method):
 
 
 def work(args):
+    """Tạo và ghi mask chênh lệch cho mọi khung của một video (chạy trong Pool).
+    Trả về (phương pháp, video, {khung: (diện tích mới, cũ)}, lỗi hoặc None)."""
     method, vid = args
     try:
         maps = diff_maps(method, vid)
@@ -131,6 +136,7 @@ def stats(n):
 
 
 def build_index(done):
+    """Chép index data/index_b* sang INDEX_OUT, đổi cột mask sang mask chênh lệch cho khung có trong `done`."""
     for suffix in ('', '_c40'):
         os.makedirs(f'{INDEX_OUT}{suffix}', exist_ok=True)
         for f in glob.glob(f'data/index_b{suffix}/*.csv'):
@@ -144,6 +150,7 @@ def build_index(done):
 
 
 def main():
+    """Tạo mask chênh lệch cho các video chưa xong (song song), in diện tích mask mới/cũ, rồi ghi index."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--stats', type=int, help='chỉ đo trên n video mỗi kiểu')
     ap.add_argument('--workers', type=int, default=6)

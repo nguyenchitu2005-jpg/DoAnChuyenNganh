@@ -55,6 +55,7 @@ def set_pad(pad):
 
 
 def landmarks(extra=None):
+    """Khung miệng (mouth_x1..y2) theo tên khung, gộp từ các file landmarks.csv (và `extra`)."""
     files = LANDMARKS + ([extra] if extra else [])
     lm = pd.concat([pd.read_csv(f) for f in files]).drop_duplicates('frame').set_index('frame')
     return lm[['mouth_x1', 'mouth_y1', 'mouth_x2', 'mouth_y2']]
@@ -77,6 +78,8 @@ def load_rows(csv_path, root, lm, methods=None):
 
 
 class Mouths(Dataset):
+    """Ảnh vùng miệng cắt từ ảnh mặt theo khung trong `rows`; trả về (ảnh 128 × 128, nhãn).
+    train: lật + độ sáng; compress: thêm tăng cường kiểu nén mạnh."""
     def __init__(self, rows, train, compress=False):
         self.rows = rows
         aug = [A.HorizontalFlip(), A.RandomBrightnessContrast(0.1, 0.1)] if train else []
@@ -113,6 +116,7 @@ def best_threshold(y, p):
 
 
 def scores(y, p, method, t=0.5):
+    """AUC, tỉ lệ đúng thật, bắt giả, accuracy cân bằng ở ngưỡng t; thêm AUC/bắt riêng NeuralTextures nếu có."""
     pred = p >= t
     r = {'AUC': roc_auc_score(y, p), 'đúng thật': (~pred[y == 0]).mean(), 'bắt giả': pred[y == 1].mean()}
     r['acc cân bằng'] = (r['đúng thật'] + r['bắt giả']) / 2
@@ -124,6 +128,7 @@ def scores(y, p, method, t=0.5):
 
 
 def train(args, lm):
+    """Train mạng timm trên ảnh miệng (lấy mẫu cân bằng thật/giả), lưu best.pt theo AUC video val."""
     # --train-sets: tập train khác (vd 32 khung cách đều), khung miệng từ --train-landmarks;
     # val giữ nguyên để chọn epoch giống nhau
     lm_train = lm if not args.train_landmarks else pd.read_csv(args.train_landmarks).drop_duplicates(
@@ -164,6 +169,7 @@ def train(args, lm):
 
 
 def export():
+    """Xuất data/mouth_boxes.csv và checkpoint khởi tạo cách 2 (b1_dfd + nhánh miệng)."""
     lm = landmarks('data/index_celebdf/landmarks.csv')
     rows = sum((load_rows(f, '.', lm) for f in
                 [f'data/index_b/{s}.csv' for s in ('train', 'val', 'test', 'dfd', 'dfd_all')]
@@ -180,6 +186,7 @@ def export():
 
 
 def main():
+    """Train (nếu chưa có best.pt) rồi chấm mọi tập đánh giá; --export chỉ xuất cho cách 2."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--export', action='store_true', help='xuất khung miệng + checkpoint khởi tạo cách 2')
     ap.add_argument('--name', default='mouth')

@@ -40,6 +40,7 @@ ACTORS = METHODS.index('actors')
 
 
 def load_config(args):
+    """Đọc file YAML cấu hình, ghi đè bằng tham số dòng lệnh, giữ thư mục dữ liệu ở máy nhà."""
     with open(args.config, encoding='utf-8') as f:
         cfg = yaml.safe_load(f)
     # thư mục ở máy nhà, để evaluate.py tìm lại dữ liệu khi checkpoint train ở Kaggle (/tmp/faces)
@@ -58,12 +59,14 @@ def load_config(args):
 
 
 def seed_everything(seed):
+    """Cố định seed của random, numpy và torch."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
 
 
 def main():
+    """Train mô hình theo cấu hình (có thể tiếp tục từ checkpoint), lưu best.pt / last.pt và lịch sử."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--config', required=True)
     parser.add_argument('--epochs', type=int)

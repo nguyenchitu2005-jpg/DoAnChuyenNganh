@@ -12,7 +12,6 @@ import tempfile
 import time
 import sys
 import json
-import random
 import socket
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from tqdm import tqdm
@@ -46,6 +45,7 @@ SERVERS = ['EU', 'EU2', 'CA']
 
 
 def parse_args():
+    """Đọc tham số dòng lệnh: thư mục lưu, tập dữ liệu, loại file, mức nén, số video, server, số luồng."""
     parser = argparse.ArgumentParser(
         description='Downloads FaceForensics v2 public data release.',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
@@ -102,6 +102,7 @@ def parse_args():
 
 def download_files(filenames, base_url, output_path, report_progress=True,
                    workers=1):
+    """Tải danh sách file từ base_url về output_path; workers > 1 thì tải song song."""
     os.makedirs(output_path, exist_ok=True)
     if workers > 1:
         # Server giới hạn tốc độ theo từng kết nối, tải song song nhanh hơn
@@ -120,6 +121,7 @@ def download_files(filenames, base_url, output_path, report_progress=True,
 
 
 def reporthook(count, block_size, total_size):
+    """Callback của urlretrieve: in phần trăm, dung lượng và tốc độ tải."""
     global start_time
     if count == 0:
         start_time = time.time()
@@ -134,6 +136,7 @@ def reporthook(count, block_size, total_size):
 
 
 def download_file(url, out_file, report_progress=False, retries=10):
+    """Tải một file qua file tạm rồi đổi tên; bỏ qua nếu đã có, thử lại tối đa `retries` lần."""
     out_dir = os.path.dirname(out_file)
     if os.path.isfile(out_file):
         tqdm.write('WARNING: skipping download of existing file ' + out_file)
@@ -162,6 +165,7 @@ def download_file(url, out_file, report_progress=False, retries=10):
 
 
 def main(args):
+    """Xác nhận điều khoản sử dụng, rồi tải video/mask/frame của các tập đã chọn."""
     # TOS
     print('By pressing any key to continue you confirm that you have agreed '\
           'to the FaceForensics terms of use as described at:')

@@ -55,6 +55,7 @@ def make_clips(rows):
 
 
 class MouthClips(Dataset):
+    """Đoạn T ảnh miệng liên tiếp; cùng một phép tăng cường cho mọi khung. Trả về (T×3×H×W, nhãn)."""
     def __init__(self, clips, train):
         self.clips = clips
         aug = [A.HorizontalFlip(), A.RandomBrightnessContrast(0.1, 0.1)] if train else []
@@ -76,6 +77,7 @@ class MouthClips(Dataset):
 
 
 class MouthTemporal(nn.Module):
+    """EfficientNet-B0 từng khung + Transformer 2 lớp trên T khung (xem mô tả module)."""
     def __init__(self, init='runs/mouth/best.pt'):
         super().__init__()
         self.cnn = timm.create_model('efficientnet_b0', pretrained=False, num_classes=1)
@@ -90,6 +92,7 @@ class MouthTemporal(nn.Module):
         nn.init.zeros_(self.out.bias)
 
     def forward(self, x):                       # x: (B, T, 3, H, W)
+        """Logit đoạn = trung bình logit từng khung + logit của nhánh thời gian."""
         b = x.shape[0]
         f = self.cnn.forward_head(self.cnn.forward_features(x.flatten(0, 1)), pre_logits=True)
         frame_logit = self.cnn.classifier(f).view(b, T).mean(1)
@@ -110,6 +113,7 @@ def predict(model, rows):
 
 
 def train(args, lm):
+    """Train mô hình miệng theo thời gian trên các đoạn FF++/DFD c23 + c40, lưu best.pt theo AUC val."""
     clips = sum((make_clips(mm.load_rows(f'data/index_b{s}/train.csv', f'data/clips_dfd{s}', lm))
                  for s in ('', '_c40')), [])
     val = {c: mm.load_rows(f'data/index_b{s}/val.csv', f'data/clips_dfd{s}', lm)
@@ -153,6 +157,7 @@ def face(sp, comp):
 
 
 def main():
+    """Train (nếu chưa có best.pt) rồi chấm mọi tập đánh giá."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--name', default='mouth_t')
     ap.add_argument('--epochs', type=int, default=3)

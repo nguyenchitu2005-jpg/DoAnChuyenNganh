@@ -48,6 +48,8 @@ def video_rows(root, seq, method, video, label, compression):
 
 
 def ff_split_rows(root, pairs, compression):
+    """Dòng index của một split FF++: video gốc của mỗi cặp và 4 video giả hai chiều.
+    Trả về (dòng, số ảnh giả thiếu mask, danh sách video không có)."""
     rows, missing, absent = [], 0, []
     for a, b in pairs:
         videos = [('original_sequences/youtube', 'original', v, 0)
@@ -64,6 +66,7 @@ def ff_split_rows(root, pairs, compression):
 
 
 def dfd_rows(root, compression):
+    """Dòng index của toàn bộ DFD (video giả DeepFakeDetection và video thật actors)."""
     rows, missing, absent = [], 0, []
     for seq, method, label in [
             ('manipulated_sequences/DeepFakeDetection', 'DFD', 1),
@@ -79,6 +82,7 @@ def dfd_rows(root, compression):
 
 
 def write_csv(path, rows):
+    """Ghi các dòng index ra file CSV với cột FIELDS."""
     with open(path, 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, FIELDS)
         w.writeheader()
@@ -86,6 +90,7 @@ def write_csv(path, rows):
 
 
 def summarize(name, rows, missing, absent):
+    """In số ảnh, số video theo phương pháp, số ảnh thiếu mask và video vắng mặt của một split."""
     counts = {}
     for r in rows:
         c = counts.setdefault(r['method'], [set(), 0])
@@ -102,6 +107,7 @@ def summarize(name, rows, missing, absent):
 
 
 def main():
+    """Tạo train/val/test.csv (FF++) và dfd.csv từ thư mục ảnh mặt đã tiền xử lý."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', default='data/faces')
     parser.add_argument('--splits', default='data/splits')

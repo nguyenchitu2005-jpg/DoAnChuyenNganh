@@ -121,6 +121,7 @@ def landmark_table(index_dir, size=224, max_off=0.2):
     pts_all = z['points'][..., :2]
 
     def points(frames):
+        """Điểm mốc (N, 114, 2) của các frame, chuẩn hoá theo tâm và độ lệch chuẩn từng khung."""
         p = np.stack([pts_all[pos[f]] if f in pos else np.full(pts_all.shape[1:], np.nan,
                                                                 np.float32) for f in frames])
         # chuẩn hoá từng khung: trừ tâm, chia độ lệch chuẩn → bất biến vị trí và cỡ mặt
@@ -133,6 +134,8 @@ def landmark_table(index_dir, size=224, max_off=0.2):
 
 
 class T1(nn.Module):
+    """Mô hình thời gian trên đặc trưng đóng băng: token mỗi khung từ GAP (+ RoI, + điểm mốc),
+    trộn qua các khung, rồi ba đầu ra: nhị phân, 5 lớp và từng khung."""
     def __init__(self, use_roi, use_lm, temporal, levels=(0,), dim=256, n_points=114):
         super().__init__()
         self.use_roi, self.use_lm, self.temporal = use_roi, use_lm, temporal
@@ -156,6 +159,7 @@ class T1(nn.Module):
         self.frame_head = nn.Linear(dim, 1)   # thật/giả từng khung, sau khi đã trộn với khung lân cận
 
     def forward(self, gap, roi=None, pts=None):          # gap (B, CLIP, số mức, 768)
+        """Trả về (logit nhị phân, logit 5 lớp, logit từng khung) của mỗi đoạn."""
         h = self.gap(gap[:, :, self.levels].flatten(2))
         if self.use_roi:
             h = h + self.roi(roi)
@@ -168,6 +172,7 @@ class T1(nn.Module):
 
 
 def batch(clips, feats, pts, ids, device):
+    """Tensor đầu vào một lô đoạn `ids`: (gap, roi, điểm mốc, nhãn, phương pháp) trên device."""
     idx = torch.tensor([clips[i]['idx'] for i in ids])
     return (feats['gap'][idx].float().to(device), feats['roi'][idx].float().to(device),
             pts[idx].flatten(2).to(device),
@@ -223,6 +228,7 @@ def frame_mean_prob(clips, feats):
 
 
 def main():
+    """Train mô hình T1 theo các tuỳ chọn, chọn epoch theo val và chấm trên test/DFD."""
     ap = argparse.ArgumentParser()
     ap.add_argument('--name', required=True)
     ap.add_argument('--features', default='runs/b1_mix/features')

@@ -14,6 +14,7 @@ from temporal import dfd_part
 
 
 def main():
+    """Lọc DFD còn phần test, ghi index và chấm checkpoint trên đó."""
     ckpt_path, comp = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else 'c23')
     model, cfg, ckpt, device = load_checkpoint(ckpt_path, comp)
     out_idx = 'data/index_dfdtest' + ('' if comp == 'c23' else '_' + comp)

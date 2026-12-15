@@ -13,7 +13,6 @@ Chạy: python src/gradcam_check.py runs/b1_dfd/best.pt [--blur]
 import os
 import sys
 
-import numpy as np
 import pandas as pd
 import torch
 from torchvision.transforms.functional import gaussian_blur
@@ -37,17 +36,20 @@ def top_mask(cam, frac, largest=True):
 
 @torch.no_grad()
 def fake_prob(model, x):
+    """Xác suất giả từ đầu phân loại nhị phân."""
     with torch.autocast(x.device.type, dtype=torch.float16, enabled=x.device.type == 'cuda'):
         return torch.sigmoid(model(x, with_cls=True)[1].float())
 
 
 def occlude(x, m, blurred=None):
+    """Che các pixel có m = True: gán 0 (màu trung bình) hoặc thay bằng ảnh mờ `blurred`."""
     if blurred is None:
         return x.masked_fill(m[:, None], 0.0)
     return torch.where(m[:, None], blurred, x)
 
 
 def main():
+    """Đo mức giảm xác suất giả khi che vùng Grad-CAM top / ảnh khác / bottom ở 5–20 % diện tích."""
     ckpt = sys.argv[1]
     blur = '--blur' in sys.argv[2:]
     tag = '_blur' if blur else ''

@@ -57,6 +57,8 @@ def load_mouths(root, names, device):
 
 @torch.no_grad()
 def extract(model, loader, boxes_of, frames, device, mouth_root=None):
+    """Trích đặc trưng từng khung: GAP toàn ảnh và các mức zoom (mặt, miệng), RoI theo vùng,
+    và xác suất B1. Trả về (gaps, rois, probs) dạng numpy."""
     gaps, rois, probs, k = [], [], [], 0
     for x, *_ in tqdm(loader, leave=False):
         x = x.to(device, non_blocking=True)
@@ -91,6 +93,7 @@ def extract(model, loader, boxes_of, frames, device, mouth_root=None):
 
 
 def main():
+    """Trích đặc trưng cho mọi split và mức nén, lưu vào <run>/features."""
     ap = argparse.ArgumentParser()
     ap.add_argument('checkpoint')
     ap.add_argument('--root', default='data/clips')

@@ -19,6 +19,7 @@ from tqdm import tqdm
 
 
 def main():
+    """Nén ảnh mặt và index của các split thành zip kèm dataset-metadata.json để tải lên Kaggle."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', default='data/faces')
     parser.add_argument('--index', default='data/index')

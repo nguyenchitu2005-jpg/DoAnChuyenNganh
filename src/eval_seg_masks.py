@@ -24,6 +24,7 @@ SETS = [('test', 'c23'), ('test', 'c40'), ('dfd', 'c23'), ('dfd', 'c40')]
 class TwoMasks(FaceSegDataset):
     """Mẫu của bộ v2, thêm mask v1 của cùng ảnh."""
     def __init__(self, split, comp, size):
+        """Đọc index mask v2 làm dữ liệu chính và giữ thêm đường dẫn mask v1 cùng thứ tự khung."""
         sfx = '' if comp == 'c23' else '_' + comp
         root = 'data/clips_dfd' + sfx
         super().__init__(f"{MASKS['v2']}{sfx}/{split}.csv", root, eval_transform(size))
@@ -43,6 +44,7 @@ class TwoMasks(FaceSegDataset):
 
 @torch.no_grad()
 def main():
+    """Chấm tô vùng của từng checkpoint so với cả hai loại mask; ghi bảng vào OUT."""
     names = [os.path.basename(os.path.dirname(ck)) for ck in sys.argv[1:]]
     # giữ số của các mô hình đã chấm trước, chỉ thay mô hình chấm lại lần này
     old = pd.read_csv(OUT) if os.path.isfile(OUT) else pd.DataFrame(columns=['mô hình'])

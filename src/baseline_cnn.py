@@ -30,6 +30,7 @@ EPOCHS, SAMPLES, LR = 10, 115123, 2e-4
 
 
 class Faces(Dataset):
+    """Ảnh mặt theo file index: trả về (ảnh đã biến đổi, nhãn thật/giả); giữ thêm nhãn và tên video."""
     def __init__(self, csv, root, tf):
         df = pd.read_csv(csv, dtype={'video': str})
         self.paths = [os.path.join(root, f) for f in df.frame]
@@ -47,6 +48,7 @@ class Faces(Dataset):
 
 @torch.no_grad()
 def probs(model, ds):
+    """Xác suất giả từng ảnh của tập `ds` (fp16 trên GPU)."""
     out = []
     for x, _ in tqdm(DataLoader(ds, 64, num_workers=4), leave=False):
         with torch.autocast('cuda', dtype=torch.float16):
@@ -55,11 +57,13 @@ def probs(model, ds):
 
 
 def video_auc(p, ds):
+    """AUC mức video: xác suất video = trung bình các khung."""
     g = pd.DataFrame({'p': p, 'y': ds.y, 'v': ds.v}).groupby('v')
     return roc_auc_score(g.y.first(), g.p.mean())
 
 
 def train():
+    """Train EfficientNet-B4 trên FF++/DFD c23+c40 (lấy mẫu cân bằng thật/giả), lưu best.pt theo AUC video val."""
     tr = [Faces(f'data/index_b{s}/train.csv', f'data/clips_dfd{s}', train_transform(SIZE)) for s in ('', '_c40')]
     val = [Faces(f'data/index_b{s}/val.csv', f'data/clips_dfd{s}', eval_transform(SIZE)) for s in ('', '_c40')]
     ds = torch.utils.data.ConcatDataset(tr)
@@ -91,6 +95,7 @@ def train():
 
 
 def main():
+    """Train (nếu chưa có best.pt), chấm mọi tập đánh giá, rồi so sánh với b1_dfd và cách 1 bằng bootstrap."""
     os.makedirs(OUT, exist_ok=True)
     torch.manual_seed(0)
     if not os.path.isfile(f'{OUT}/best.pt'):

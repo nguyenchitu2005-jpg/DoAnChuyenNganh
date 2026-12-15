@@ -47,6 +47,7 @@ def extract(tmp, faces_dir, index_dir):
 
 
 def main():
+    """Tải dataset Kaggle của từng mức nén (bỏ qua mức đã có index) rồi giải nén vào data/."""
     p = argparse.ArgumentParser()
     p.add_argument('--only', choices=list(DATASETS), help='chỉ tải một mức nén')
     args = p.parse_args()

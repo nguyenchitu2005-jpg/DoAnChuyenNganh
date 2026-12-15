@@ -15,6 +15,8 @@ from dataset import METHODS
 
 
 class SegMetrics:
+    """Gom chỉ số tô vùng theo từng phương pháp: IoU, Dice, precision/recall/F1, AUC pixel
+    (lấy mẫu auc_pixels điểm mỗi ảnh) và tỉ lệ báo nhầm ảnh thật (vùng > fa_area diện tích)."""
     def __init__(self, threshold=0.5, fa_area=0.01, auc_pixels=256, seed=0):
         self.threshold = threshold
         self.fa_area = fa_area
@@ -53,6 +55,7 @@ class SegMetrics:
                 s['area'].append(psum[i].item() / area)
 
     def _row(self, stats_list):
+        """Gộp số liệu của nhiều nhóm thành một dòng chỉ số (trung bình ảnh và cộng dồn pixel)."""
         merged = defaultdict(list)
         for s in stats_list:
             for k, v in s.items():
@@ -92,6 +95,7 @@ class SegMetrics:
 
 
 def format_table(summary):
+    """Bảng chữ chỉ số tô vùng theo từng phương pháp, kèm hai dòng fake_all và real_all."""
     cols = [('n', '{:>6}'), ('iou', '{:>6.3f}'), ('dice', '{:>6.3f}'),
             ('precision', '{:>6.3f}'), ('recall', '{:>6.3f}'), ('f1', '{:>6.3f}'),
             ('auc', '{:>6.3f}'), ('n_real', '{:>6}'), ('false_alarm', '{:>6.1%}')]
@@ -117,6 +121,7 @@ def cls_metrics(bin_prob, cls_prob, labels, methods, videos):
     n_cls = cls_prob.shape[1]
 
     def one(bp, cp, y, m):
+        """Chỉ số của một mức (khung hoặc video): nhị phân ở ngưỡng 0,5, AUC, và đa lớp nếu có đủ nhãn."""
         yp = bp > 0.5
         tp, fp, fn = int((yp & (y == 1)).sum()), int((yp & (y == 0)).sum()), int((~yp & (y == 1)).sum())
         # lớp dương = ảnh giả; recall ảnh thật = 1 - tỉ lệ báo nhầm ở mức ảnh

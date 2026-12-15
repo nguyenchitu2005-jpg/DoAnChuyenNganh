@@ -20,6 +20,7 @@ GROUPS = [('celebdf/real', 'original', 0), ('celebdf/fake', 'CelebDF', 1)]
 
 
 def prepare(celebdf_dir):
+    """Chép video test Celeb-DF v2 vào cấu trúc thư mục mà preprocess.py đọc (real/fake, c23)."""
     with open(os.path.join(celebdf_dir, 'List_of_testing_videos.txt'), encoding='utf-8') as f:
         items = [line.split() for line in f if line.strip()]
     for lab, rel in items:
@@ -35,6 +36,7 @@ def prepare(celebdf_dir):
 
 
 def build_index():
+    """Tạo index celebdf.csv từ ảnh mặt đã cắt (không có mask)."""
     rows = []
     for group, method, label in GROUPS:
         frame_root = os.path.join(ROOT, group, 'frames')
@@ -55,6 +57,7 @@ def build_index():
 
 
 def evaluate(ckpts):
+    """Chấm từng checkpoint trên Celeb-DF và lưu <thư mục run>/eval_celebdf.json."""
     from evaluate import eval_loader, load_checkpoint, run_eval
     if not os.path.isfile(os.path.join(INDEX, 'celebdf.csv')):
         build_index()
@@ -75,6 +78,7 @@ def evaluate(ckpts):
 
 
 def main():
+    """Chạy bước prepare (chép video) hoặc eval (chấm checkpoint)."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('step', choices=['prepare', 'eval'])
     ap.add_argument('paths', nargs='+', help='prepare: thư mục Celeb-DF v2; eval: checkpoint')

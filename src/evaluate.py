@@ -53,6 +53,7 @@ def run_eval(model, loader, device, threshold=0.5, max_batches=None,
 
 
 def eval_loader(cfg, split, fraction=1.0, degrade=None):
+    """DataLoader đánh giá (không xáo trộn) cho một split; degrade = kiểu làm xấu ảnh khi thử độ bền."""
     ds = FaceSegDataset(split_sources(cfg, split), None,
                         eval_transform(cfg['image_size'], degrade=degrade),
                         fraction=fraction, mouth=mouth_boxes(cfg))
@@ -88,6 +89,7 @@ def load_checkpoint(path, compression='c23', device=None):
 
 
 def main():
+    """Chấm một checkpoint trên split đã chọn và lưu kết quả JSON cạnh checkpoint."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('checkpoint')
     parser.add_argument('--split', default='test',

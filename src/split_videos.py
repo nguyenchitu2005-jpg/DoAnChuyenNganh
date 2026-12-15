@@ -17,6 +17,7 @@ KINDS = ['c23', 'c40']   # thư mục "masks" của bản manipulated cũng đư
 
 
 def place(rel):
+    """Liên kết cứng (hoặc chép) một file sang thư mục split hiện tại; trả về True nếu file đích có."""
     src, dst = os.path.join(SRC, rel), os.path.join(DST, split, rel)
     if not os.path.isfile(src) or os.path.exists(dst):
         return os.path.exists(dst)

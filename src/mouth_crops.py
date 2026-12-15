@@ -36,6 +36,8 @@ def mouth_square(square, mouth, size):
 
 
 def work(task):
+    """Đọc tuần tự video gốc, cắt và lưu các khung miệng cần của một video.
+    Trả về danh sách cạnh khung miệng (px) để thống kê."""
     src, out_dir, crops, size = task
     os.makedirs(out_dir, exist_ok=True)
     wanted = {int(n[:-4]): n for n in crops}
@@ -56,6 +58,7 @@ def work(task):
 
 
 def main():
+    """Tính khung miệng trên khung hình gốc cho mọi ảnh trong index rồi cắt song song từng video."""
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', default='data/clips16', help='bản c23 đã cắt (có boxes.json)')
     ap.add_argument('--index', default='data/index_clips16', help='chứa landmarks.csv')

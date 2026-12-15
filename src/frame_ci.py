@@ -30,6 +30,7 @@ SPLIT = {'FF++ val': 'val', 'FF++ test': 'test', 'DFD test': 'dfd', 'Celeb-DF': 
 
 
 def mouth_frames(model, name, comp, csv, root, extra):
+    """Xác suất giả từng khung của mô hình miệng (tính một lần rồi lưu .npz). Trả về (p, y, video)."""
     path = f'{MOUTH_RUN}/frame_probs_{SPLIT[name]}_{comp}.npz'
     if not os.path.isfile(path):
         rows = mm.load_rows(csv, root, mm.landmarks(extra))
@@ -43,6 +44,7 @@ def mouth_frames(model, name, comp, csv, root, extra):
 
 
 def metrics(p, y, t):
+    """AUC, accuracy, accuracy cân bằng, tỉ lệ đúng thật và bắt giả ở ngưỡng t."""
     pred = p >= t
     real, fake = (~pred[y == 0]).mean(), pred[y == 1].mean()
     return {'AUC': roc_auc_score(y, p), 'acc': (pred == y).mean(), 'acc cân bằng': (real + fake) / 2,
@@ -70,6 +72,7 @@ def boot(p, y, v, t, level, rng):
 
 
 def main():
+    """Lập bảng mức khung và mức video kèm CI 95% bootstrap cho cách 1, b1_dfd và b1_mix."""
     model = timm.create_model('efficientnet_b0', num_classes=1).cuda().eval()
     model.load_state_dict(torch.load(f'{MOUTH_RUN}/best.pt', weights_only=False)['model'])
     sets = {}

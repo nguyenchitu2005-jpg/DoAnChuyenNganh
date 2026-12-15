@@ -19,11 +19,13 @@ GROUP = 'manipulated_sequences/FaceShifter'
 
 
 def test_videos():
+    """Tên các video giả của split test FF++ (cả hai chiều mỗi cặp)."""
     with open('data/splits/test.json', encoding='utf-8') as f:
         return [v for a, b in json.load(f) for v in (f'{a}_{b}', f'{b}_{a}')]
 
 
 def prepare():
+    """Tạo liên kết cứng tới video FaceShifter test (c23, c40) để tiền xử lý."""
     for comp in ('c23', 'c40'):
         d = os.path.join(DST, GROUP, comp, 'videos')
         os.makedirs(d, exist_ok=True)
@@ -35,6 +37,8 @@ def prepare():
 
 
 def build_index(comp):
+    """Index test FaceShifter cho một mức nén: video thật FF++ test + video FaceShifter đã cắt.
+    Trả về thư mục index."""
     sfx = '' if comp == 'c23' else '_' + comp
     with open(f'data/index_clips_ff{sfx}/test.csv', newline='', encoding='utf-8') as f:
         rows = [dict(r, frame=f'clips_ff{sfx}/' + r['frame']) for r in csv.DictReader(f)
@@ -60,6 +64,7 @@ def build_index(comp):
 
 
 def evaluate(ckpts):
+    """Chấm từng checkpoint trên FaceShifter c23 và c40, lưu eval_faceshifter[_c40].json."""
     from evaluate import eval_loader, load_checkpoint, run_eval
     for comp in ('c23', 'c40'):
         index = build_index(comp)
@@ -82,6 +87,7 @@ def evaluate(ckpts):
 
 
 def main():
+    """Chạy bước prepare (liên kết video) hoặc eval (chấm checkpoint)."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('step', choices=['prepare', 'eval'])
     ap.add_argument('ckpts', nargs='*')

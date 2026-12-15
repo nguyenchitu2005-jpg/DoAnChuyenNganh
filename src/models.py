@@ -26,6 +26,7 @@ class Fuse(nn.Module):
         nn.init.zeros_(self.bn.weight)
 
     def forward(self, swin, cnn):
+        """Cộng phần dư từ đặc trưng nhánh CNN vào đặc trưng Swin cùng độ phân giải."""
         return swin + F.relu(self.bn(self.conv(torch.cat([swin, cnn], 1))))
 
 
@@ -51,6 +52,7 @@ class SRMBranch(nn.Module):
         self.register_buffer('srm', k.repeat(3, 1, 1)[:, None], persistent=False)
 
         def block(cin, cout):
+            """Hai lớp conv 3×3 (lớp đầu stride 2) kèm BatchNorm + ReLU."""
             return nn.Sequential(
                 nn.Conv2d(cin, cout, 3, 2, 1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True),
                 nn.Conv2d(cout, cout, 3, 1, 1, bias=False), nn.BatchNorm2d(cout), nn.ReLU(inplace=True))
@@ -58,6 +60,7 @@ class SRMBranch(nn.Module):
         self.to_8 = block(64, 128)
 
     def forward(self, x):
+        """Lọc nhiễu SRM rồi trả về đặc trưng ở 1/4 và 1/8 độ phân giải."""
         f4 = self.to_4(F.conv2d(x, self.srm.to(x.dtype), padding=2, groups=3))
         return f4, self.to_8(f4)
 
@@ -122,6 +125,8 @@ class SwinUperNet(nn.Module):
                 nn.ReLU(inplace=True), nn.Conv2d(64, 1, 1))
 
     def forward(self, x, with_cls=False, with_edge=False):
+        """Trả về logit mask; with_cls thêm (logit nhị phân, logit 5 lớp); with_edge thêm logit biên.
+        Chỉ có mask thì trả tensor, ngược lại trả tuple."""
         if self.mouth is not None:
             # vùng miệng 224 → 128 như lúc train mô hình miệng (src/mouth_model.py)
             mouth = F.interpolate(x[:, 3:], size=MOUTH_SIZE, mode='area')
@@ -131,7 +136,8 @@ class SwinUperNet(nn.Module):
         if self.cnn is not None:
             feats = [f(s, c) for f, s, c in zip(self.fuse, feats, self.cnn(x))]
         if self.freq is not None:
-            feats = [f(s, c) for f, s, c in zip(self.freq_fuse, feats, self.freq(x))]                 + list(feats[2:])
+            feats = [f(s, c) for f, s, c in zip(self.freq_fuse, feats, self.freq(x))] \
+                + list(feats[2:])
         dec = {}
         if with_edge:   # lấy đặc trưng 1/4 của decoder mà không phải viết lại UperNetHead
             hook = self.net.decode_head.fpn_bottleneck.register_forward_hook(
@@ -163,6 +169,7 @@ class SwinUperNet(nn.Module):
 
 def build_model(arch, encoder=None, pretrained=True, multitask=False, cnn_branch=None,
                 edge_head=False, freq_branch=None, cls_pool='gap', mouth_branch=None):
+    """Tạo mô hình theo tên kiến trúc (hiện chỉ có swin_upernet)."""
     if arch == 'swin_upernet':
         return SwinUperNet(encoder, pretrained, multitask, cnn_branch, edge_head, freq_branch,
                            cls_pool, mouth_branch)

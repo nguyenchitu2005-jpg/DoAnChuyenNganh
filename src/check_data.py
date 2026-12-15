@@ -14,6 +14,7 @@ from dataset import METHODS, FaceSegDataset, balanced_sampler, train_transform
 
 
 def overlay(image, mask):
+    """Tô đỏ vùng mask lên ảnh (tensor CHW) và trả về ảnh BGR để lưu bằng OpenCV."""
     image = image.permute(1, 2, 0).numpy().astype(np.uint8)[:, :, ::-1].copy()
     m = mask[0].numpy() > 0.5
     image[m] = (0.5 * image[m] + [0, 0, 127]).astype(np.uint8)
@@ -21,6 +22,7 @@ def overlay(image, mask):
 
 
 def main():
+    """Lưu --n ảnh mẫu đã tăng cường kèm mask để kiểm tra bằng mắt."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', default='data/faces')
     parser.add_argument('--csv', default='data/index/train.csv')

@@ -1,11 +1,11 @@
-"""Kiểm tra dữ liệu đoạn khung trước khi trích đặc trưng (run_temporal.sh gọi giữa bước 3 và 4).
+"""Kiểm tra dữ liệu đoạn khung trước khi trích đặc trưng (src/extract_features.py).
 
 Chạy: python src/check_clips.py [--clips data/clips16 --index data/index_clips16]
 1) Mọi video gốc c23 đều đã cắt (có boxes.json), số đoạn / khung mỗi video.
 2) c40 khớp từng khung với c23 (cùng đường dẫn, cùng thứ tự trong index).
 3) MediaPipe: tỉ lệ khung không thấy mặt theo nhóm (khung đó dùng khung vùng trung vị).
 4) Ảnh mẫu 3 mức zoom cho c23, c40 và DFD → runs/temporal/check_zoom_<thư mục>_<nhóm>.jpg
-Thoát với mã 1 nếu thiếu > 1% video hoặc c40 lệch c23, để run_temporal.sh dừng trước bước
+Thoát với mã 1 nếu thiếu > 1% video hoặc c40 lệch c23, để script gọi nó dừng trước bước
 trích đặc trưng tốn nhiều giờ.
 """
 import argparse
@@ -32,6 +32,7 @@ GROUPS = ['original_sequences/youtube', 'original_sequences/actors'] + [
 
 
 def read_index(path):
+    """Đọc mọi split (train/val/test/dfd) của một thư mục index, thêm cột split."""
     rows = []
     for sp in ('train', 'val', 'test', 'dfd'):
         with open(os.path.join(path, sp + '.csv'), encoding='utf-8') as f:
@@ -58,6 +59,7 @@ def zoom_sheet(rows, root, boxes_of, out, n=6):
 
 
 def main():
+    """Chạy 4 bước kiểm tra trong mô tả module; thoát mã 1 nếu dữ liệu thiếu hoặc lệch."""
     ap = argparse.ArgumentParser()
     ap.add_argument('--clips', default='data/clips')
     ap.add_argument('--index', default='data/index_clips')

@@ -63,6 +63,7 @@ _detector = None
 
 
 def init_worker(gpu_id):
+    """Khởi tạo RetinaFace trên GPU một lần cho mỗi tiến trình con."""
     global _detector
     cv2.setNumThreads(2)
     from batch_face import RetinaFace
@@ -155,6 +156,7 @@ def frontal_starts(video_path, usable, n_clips, clip_len, max_ratio, step=1, str
     ratio, batch = {}, []
 
     def flush():
+        """Phát hiện mặt cho cả lô khung đang chờ và ghi yaw_ratio của mặt lớn nhất."""
         for (i, _), faces in zip(batch, detect_faces([f for _, f in batch], with_kps=True)):
             if faces:
                 b, p = max(faces, key=lambda t: (t[0][2] - t[0][0]) * (t[0][3] - t[0][1]))
@@ -212,11 +214,6 @@ def crop_box(box, scale):
     return int(round(cx - half)), int(round(cy - half)), int(round(2 * half))
 
 
-def square_crop(img, box, scale, size, interp):
-    """Cắt khung `crop_box`; phần ra ngoài ảnh tô đen."""
-    return cut_square(img, crop_box(box, scale), size, interp)
-
-
 def cut_square(img, square, size, interp):
     """Cắt khung vuông (x, y, cạnh) rồi resize về size × size; phần ra ngoài ảnh tô đen."""
     l, t, side = square
@@ -258,6 +255,8 @@ def clip_boxes(idx, all_boxes, masks, mask_path, follow=False, stride=1):
 
 
 def process_video(task):
+    """Chọn frame, phát hiện mặt, cắt ảnh mặt (và mask) của một video, ghi boxes.json.
+    Trả về dòng log (số frame đọc, lưu, không thấy mặt, mask trống)."""
     (group, video_path, mask_path, out_root, n_frames, scale, size, boxes_from, clip_len,
      follow, frontal, stride) = task
     video = os.path.splitext(os.path.basename(video_path))[0]
@@ -327,6 +326,7 @@ def process_video(task):
 
 
 def main():
+    """Liệt kê mọi video cần xử lý và chạy process_video song song trên GPU, ghi log.jsonl."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--src', default='data/FaceForensics')
     parser.add_argument('--out', default='data/faces')

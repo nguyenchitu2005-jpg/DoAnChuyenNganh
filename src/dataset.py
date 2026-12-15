@@ -19,8 +19,8 @@ MASK_THRESHOLD = 127  # mask đã nhị phân 0/255 lúc tiền xử lý
 
 
 def train_transform(size=256, normalize=True):
-    # Phép hình học áp dụng cho cả ảnh và mask (mask nội suy nearest);
-    # nén, blur, noise, độ sáng chỉ áp dụng cho ảnh.
+    """Tăng cường khi train: lật, affine, nén/blur/nhiễu, độ sáng; resize về size × size.
+    Phép hình học áp dụng cả cho mask (nearest), phép còn lại chỉ cho ảnh."""
     steps = [
         A.HorizontalFlip(p=0.5),
         A.Affine(scale=(0.9, 1.1), rotate=(-10, 10),
@@ -44,6 +44,8 @@ def eval_transform(size=256, normalize=True, degrade=None):
 
 
 def _degrade(spec):
+    """Phép làm xấu ảnh cố định cho thử độ bền, spec dạng 'jpeg:<chất lượng>', 'blur:<kernel>'...;
+    spec rỗng → không làm gì."""
     if not spec:
         return []
     kind, value = spec.split(':')
@@ -103,6 +105,7 @@ def self_blend(image):
 
 
 def _to_tensor(normalize):
+    """Bước cuối của mọi pipeline: chuẩn hoá ImageNet (nếu normalize) rồi đổi sang tensor."""
     return ([A.Normalize(MEAN, STD)] if normalize else []) + [ToTensorV2()]
 
 
@@ -163,6 +166,8 @@ class FaceSegDataset(Dataset):
     """
 
     def __init__(self, csv_path, root, transform, fraction=1.0, seed=0, sbi_prob=0.0, mouth=None):
+        """Đọc một hoặc nhiều file index (list [(csv, root)]); fraction < 1 lấy ngẫu nhiên một phần video.
+        sbi_prob: xác suất tạo ảnh giả tự trộn (SBI) từ ảnh thật; mouth: khung miệng để ghép kênh miệng."""
         sources = csv_path if isinstance(csv_path, list) else [(csv_path, root)]
         rows, src = [], []
         for k, (path, _) in enumerate(sources):
@@ -190,6 +195,7 @@ class FaceSegDataset(Dataset):
         return len(self.rows)
 
     def labels(self):
+        """Nhãn thật/giả (0/1) của từng ảnh, theo thứ tự dataset."""
         return [r[4] for r in self.rows]
 
     def __getitem__(self, i):

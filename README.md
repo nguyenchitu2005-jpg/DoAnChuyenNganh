@@ -175,7 +175,7 @@ Bộ ảnh này không có DFD. Muốn thử chéo trên DFD thì vẫn phải t
    python src/preprocess.py                       # c23 -> data/faces
    python src/preprocess.py --compression c40 --out data/faces_c40 --boxes-from data/faces
    ```
-   Bản c40 dùng lại đúng khung hình và khung cắt của bản c23. Xem tiến độ bằng `python preprocess_status.py`.
+   Bản c40 dùng lại đúng khung hình và khung cắt của bản c23.
 3. **Lập danh sách ảnh** cho từng split:
    ```bash
    python src/build_index.py

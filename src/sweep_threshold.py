@@ -22,6 +22,7 @@ SHOW = ['Face2Face', 'NeuralTextures', 'fake_all']
 
 @torch.no_grad()
 def sweep(model, loader, device):
+    """Chấm tô vùng ở mọi ngưỡng pixel trong THRESHOLDS trên một lượt đọc dữ liệu."""
     metrics = {t: SegMetrics(threshold=t) for t in THRESHOLDS}
     for x, y, label, method in tqdm(loader, leave=False):
         with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == 'cuda'):
@@ -33,6 +34,7 @@ def sweep(model, loader, device):
 
 
 def main():
+    """Dò ngưỡng pixel trên val (c23, c40), chọn ngưỡng cân bằng IoU và báo nhầm, lưu kết quả."""
     p = argparse.ArgumentParser()
     p.add_argument('checkpoint')
     p.add_argument('--compression', nargs='+', default=['c23', 'c40'])
@@ -52,6 +54,7 @@ def main():
                   + f'{fa:>10.1%}{score:>8.3f}')
 
     def score(t):
+        """Điểm chọn ngưỡng: trung bình (IoU ảnh giả, 1 − tỉ lệ báo nhầm) qua các mức nén."""
         return sum((res[c][t]['fake_all']['iou'] + 1 - res[c][t]['real_all']['false_alarm']) / 2
                    for c in res) / len(res)
     best = max(THRESHOLDS, key=score)

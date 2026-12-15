@@ -24,6 +24,7 @@ THRESHOLDS = np.round(np.arange(0.05, 0.951, 0.05), 2)
 
 @torch.no_grad()
 def frame_probs(ckpt_path, split, comp):
+    """Xác suất giả từ đầu phân loại cho mọi khung của split. Trả về (p, nhãn, video)."""
     model, cfg, _, device = load_checkpoint(ckpt_path, comp)
     loader = eval_loader(cfg, split)
     probs, labels = [], []
@@ -37,16 +38,19 @@ def frame_probs(ckpt_path, split, comp):
 
 
 def video_level(p, y, v):
+    """Xác suất video = trung bình các khung. Trả về (xác suất video, nhãn video)."""
     _, first, inv = np.unique(v, return_index=True, return_inverse=True)
     return np.bincount(inv, p) / np.bincount(inv), y[first]
 
 
 def balanced_acc(p, y, t):
+    """Accuracy cân bằng (trung bình tỉ lệ đúng thật và giả) ở ngưỡng t."""
     pred = p > t
     return ((~pred[y == 0]).mean() + pred[y == 1].mean()) / 2
 
 
 def main():
+    """Lưu cls_probs_*.npz cho từng checkpoint, dò ngưỡng phân loại trên val và đo trên test/DFD."""
     ap = argparse.ArgumentParser()
     ap.add_argument('checkpoints', nargs='+')
     for ckpt in ap.parse_args().checkpoints:

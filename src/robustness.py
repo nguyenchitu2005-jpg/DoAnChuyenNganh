@@ -92,6 +92,7 @@ def evaluate_levels(model, cfg, device, split, fraction):
 
 
 def write_tables(rows, out_dir):
+    """Ghi robustness.csv và bảng Markdown robustness.md vào out_dir."""
     keys = list(rows[0].keys())
     with open(os.path.join(out_dir, 'robustness.csv'), 'w', newline='',
               encoding='utf-8') as f:
@@ -102,6 +103,7 @@ def write_tables(rows, out_dir):
             + ['IoU tất cả', 'Dice', 'F1', 'AUC', 'Báo nhầm'])
     lines = ['| ' + ' | '.join(head) + ' |', '|' + ' --- |' * len(head)]
     def fmt(v, spec='{:.3f}'):
+        """Định dạng số, None → '-'."""
         return '-' if v is None else spec.format(v)
 
     for r in rows:
@@ -115,6 +117,7 @@ def write_tables(rows, out_dir):
 
 
 def style(ax):
+    """Kiểu chung cho trục biểu đồ: nền, lưới ngang, bỏ viền trên/phải."""
     ax.set_facecolor(SURFACE)
     ax.grid(True, axis='y', color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
@@ -126,6 +129,7 @@ def style(ax):
 
 
 def plot(rows, out_path, title):
+    """Vẽ IoU ảnh giả (hàng trên) và tỉ lệ báo nhầm (hàng dưới) theo từng kiểu và mức làm hỏng."""
     fig, axes = plt.subplots(2, 3, figsize=(13, 7), sharey='row', sharex='col',
                              gridspec_kw={'height_ratios': [3, 2]})
     fig.patch.set_facecolor(SURFACE)
@@ -196,6 +200,7 @@ def read_csv(path):
 
 
 def main():
+    """Chấm checkpoint ở mọi kiểu và mức làm hỏng ảnh (hoặc --replot), rồi ghi bảng và biểu đồ."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('checkpoint')
     parser.add_argument('--split', default='test', choices=['val', 'test', 'dfd'])

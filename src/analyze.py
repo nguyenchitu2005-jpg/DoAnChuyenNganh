@@ -65,6 +65,7 @@ def value(rows):
 
 
 def table(head, lines):
+    """Bảng Markdown từ tiêu đề `head` và các dòng `lines`."""
     out = ['| ' + ' | '.join(head) + ' |', '|' + ' --- |' * len(head)]
     return out + ['| ' + ' | '.join(str(c) for c in l) + ' |' for l in lines]
 
@@ -127,6 +128,7 @@ def video_scores(rows):
 
 
 def rule_stats(score, label, t):
+    """Chỉ số mức video của luật "điểm >= t là giả": tỉ lệ đúng thật/giả, accuracy cân bằng, AUC."""
     pred = score >= t
     real, fake = pred[label == 0], pred[label == 1]
     return {'real_videos': int(len(real)), 'fake_videos': int(len(fake)),
@@ -159,6 +161,7 @@ def video_rule(checkpoint, pixel_threshold=None):
 
 
 def main():
+    """Chạy phân tích theo --split (IoU theo vị trí frame, cặp diễn viên DFD, hoặc luật mức video) và ghi bảng runs/analysis_<split>.md."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('checkpoints', nargs='+')
     parser.add_argument('--split', default='dfd',

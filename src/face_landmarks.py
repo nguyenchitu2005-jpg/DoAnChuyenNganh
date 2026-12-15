@@ -38,6 +38,7 @@ _lm = None
 
 
 def init():
+    """Khởi tạo FaceLandmarker của MediaPipe một lần cho mỗi tiến trình con."""
     global _lm
     from mediapipe.tasks.python import BaseOptions, vision
     _lm = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
@@ -54,6 +55,7 @@ def euler(m):
 
 
 def square_box(pts, expand):
+    """Khung vuông bao các điểm `pts`, cạnh = cạnh dài × expand, cùng tâm."""
     (x1, y1), (x2, y2) = pts.min(0), pts.max(0)
     cx, cy, side = (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1) * expand
     return [cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2]
@@ -74,6 +76,7 @@ def analyse(img_rgb):
 
 
 def work(args):
+    """Đọc một ảnh và phân tích điểm mốc; trả về (frame, kết quả...) hoặc None nếu không đọc được."""
     root, frame = args
     img = cv2.imread(os.path.join(root, frame))
     if img is None:
@@ -82,6 +85,7 @@ def work(args):
 
 
 def main():
+    """Chạy MediaPipe song song trên mọi ảnh của các split, ghi landmarks.csv (và .npz nếu --points)."""
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', default='data/faces')
     ap.add_argument('--index', default='data/index')

@@ -36,10 +36,12 @@ PROB_CMAP = LinearSegmentedColormap.from_list(
 
 
 def hex_rgb(h):
+    """Mã màu '#rrggbb' → mảng RGB float."""
     return np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], float)
 
 
 def tint(image, mask, color, alpha=0.5):
+    """Tô màu `color` lên các pixel mask của ảnh với độ trong alpha."""
     out = image.astype(float).copy()
     out[mask] = (1 - alpha) * out[mask] + alpha * hex_rgb(color)
     return out.astype(np.uint8)
@@ -55,6 +57,7 @@ def error_map(image, pred, gt):
 
 @torch.no_grad()
 def predict(model, x, device):
+    """Xác suất giả từng pixel cho lô ảnh x."""
     with torch.autocast(device.type, dtype=torch.float16,
                         enabled=device.type == 'cuda'):
         return torch.sigmoid(model(x.to(device)).float()).cpu()
@@ -82,6 +85,7 @@ def rank_all(model, ds, cfg, device, threshold):
 
 
 def pick(ds, scores, mode, n, seed=0):
+    """Chọn n ảnh mỗi phương pháp: ngẫu nhiên, hoặc ('worst') những ảnh mô hình làm kém nhất theo `scores`."""
     by_method = defaultdict(list)
     if scores is None:
         for i, r in enumerate(ds.rows):
@@ -108,6 +112,7 @@ def pick(ds, scores, mode, n, seed=0):
 
 def render(model, ds_model, ds_view, items, method, device, threshold, path,
            title):
+    """Vẽ lưới ảnh / mask thật / xác suất / sai số của các ảnh `items` và lưu ra `path`."""
     fake = bool(items[0][1])
     cols = (['Ảnh', 'Mask thật', 'Xác suất dự đoán', 'Sai số'] if fake
             else ['Ảnh', 'Xác suất dự đoán', 'Vùng bị báo nhầm'])
@@ -158,6 +163,7 @@ def render(model, ds_model, ds_view, items, method, device, threshold, path,
 
 
 def main():
+    """Vẽ ảnh mẫu dự đoán theo từng phương pháp của một split vào <thư mục run>/figures."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('checkpoint')
     parser.add_argument('--split', default='test', choices=['val', 'test', 'dfd'])

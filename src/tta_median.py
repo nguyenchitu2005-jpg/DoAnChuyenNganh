@@ -20,6 +20,7 @@ SETS = [('val', 'c23'), ('val', 'c40'), ('test', 'c23'), ('test', 'c40'), ('dfd'
 
 @torch.no_grad()
 def frame_probs(ckpt, split, comp, flip):
+    """Xác suất giả từng khung (ảnh gốc hoặc lật ngang) của một split. Trả về (p, nhãn, video)."""
     model, cfg, _, device = load_checkpoint(ckpt, comp)
     if split == 'celebdf':
         cfg = dict(cfg, data_root='data/clips_celebdf', index_dir='data/index_celebdf')
@@ -37,6 +38,7 @@ def frame_probs(ckpt, split, comp, flip):
 
 
 def load(ckpt, split, comp, flip):
+    """Như frame_probs nhưng đọc/ghi cache cls_probs_<tập>[_flip].npz cạnh checkpoint."""
     tag = split if comp == 'c23' else f'{split}_{comp}'
     path = os.path.join(os.path.dirname(ckpt), f'cls_probs_{tag}{"_flip" if flip else ""}.npz')
     if not os.path.isfile(path):
@@ -46,11 +48,13 @@ def load(ckpt, split, comp, flip):
 
 
 def video_scores(p, y, v, how):
+    """Gộp xác suất khung thành mức video bằng `how` (mean/median). Trả về (điểm, nhãn)."""
     g = pd.DataFrame({'p': p, 'y': y, 'v': v}).groupby('v')
     return g.p.agg(how).to_numpy(), g.y.first().to_numpy()
 
 
 def main():
+    """So sánh trung bình / trung vị và có / không lật ảnh ở mức video, ghi tta_median.csv."""
     ckpt = sys.argv[1]
     rows = []
     for split, comp in SETS:

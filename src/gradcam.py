@@ -42,16 +42,19 @@ def gradcam(model, x):
 
 
 def overlay(img, cam):
+    """Phủ bản đồ nhiệt Grad-CAM (0..1) lên ảnh BGR."""
     heat = cv2.applyColorMap((255 * cam).astype(np.uint8), cv2.COLORMAP_JET)
     return cv2.addWeighted(img, 0.5, heat, 0.5, 0)
 
 
 def to_bgr(x):
+    """Tensor ảnh đã chuẩn hoá (CHW) → ảnh BGR uint8 để vẽ bằng OpenCV."""
     img = x.permute(1, 2, 0).cpu().numpy() * STD + MEAN
     return cv2.cvtColor((img.clip(0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
 
 
 def main():
+    """Tính Grad-CAM trên ảnh FF++ test (c23, c40), đo mức chú ý vào miệng/mắt/mũi, lưu bảng và ảnh mẫu."""
     ckpt = sys.argv[1]
     out_dir = os.path.join(os.path.dirname(ckpt), 'gradcam')
     os.makedirs(out_dir, exist_ok=True)

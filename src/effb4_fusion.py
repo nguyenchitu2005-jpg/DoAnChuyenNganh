@@ -18,11 +18,13 @@ WEIGHTS = np.round(np.arange(0.1, 0.61, 0.1), 1)
 
 
 def video(p, s):
+    """Gộp xác suất khung thành mức video: trả về (xác suất video, nhãn video)."""
     g = pd.DataFrame({'p': p, 'y': s['y'], 'v': s['v']}).groupby('v')
     return g.p.mean().to_numpy(), g.y.first().to_numpy()
 
 
 def main():
+    """So sánh cách 1 với cách 1 + EffB4 (chia đều, trọng số chọn trên val); ghi runs/effb4/fusion.csv."""
     sets = {}
     for name, comp, _, _, _, sp in mm.EVAL:
         p0, y, v = load(mm.B1, sp, comp, False)

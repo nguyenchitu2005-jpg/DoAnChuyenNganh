@@ -22,15 +22,19 @@ THETAS = [15, 20, 25, 30, 40, 45, 60, 181]   # 181 = không lọc
 
 
 def bal_acc(p, y, t=0.5):
+    """Accuracy cân bằng (trung bình tỉ lệ đúng thật và giả) ở ngưỡng t."""
     pred = p > t
     return ((~pred[y == 0]).mean() + pred[y == 1].mean()) / 2
 
 
 def auc(p, y):
+    """AUC, hoặc NaN nếu chỉ có một lớp."""
     return roc_auc_score(y, p) if 0 < y.sum() < len(y) else float('nan')
 
 
 def video_score(p, y, v, keep):
+    """Điểm video = trung bình các khung được giữ (keep); video không còn khung nào dùng mọi khung.
+    Trả về (điểm video, nhãn video, tỉ lệ video còn khung)."""
     _, first, inv = np.unique(v, return_index=True, return_inverse=True)
     n_keep = np.bincount(inv, keep)
     num = np.where(n_keep[inv] > 0, p * keep, p)          # video không còn khung: dùng mọi khung
@@ -39,6 +43,7 @@ def video_score(p, y, v, keep):
 
 
 def main():
+    """So sánh accuracy/AUC khi bỏ khung nghiêng mặt (|yaw| lớn) theo từng ngưỡng góc."""
     ap = argparse.ArgumentParser()
     ap.add_argument('run_dir')
     ap.add_argument('--landmarks', default='data/index/landmarks.csv')
