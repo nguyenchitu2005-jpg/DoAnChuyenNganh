@@ -1,0 +1,194 @@
+[
+ {
+  "model": "swin_upernet",
+  "label": "Baseline: Swin-T + UPerNet",
+  "best_epoch": 18,
+  "epochs": 30,
+  "params_m": 58.94,
+  "ms_per_img": 24
+ },
+ {
+  "model": "b1_multitask",
+  "label": "+ B1: học đa nhiệm",
+  "best_epoch": 19,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "b1_cascade",
+  "label": "B1 nối tầng (phân loại trước)",
+  "best_epoch": 19,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "swin_upernet_mix",
+  "label": "Baseline trộn c23+c40",
+  "best_epoch": 17,
+  "epochs": 30,
+  "params_m": 58.94,
+  "ms_per_img": 24
+ },
+ {
+  "model": "b1_mix",
+  "label": "B1 trộn c23+c40",
+  "best_epoch": 17,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "b1_mix_cascade",
+  "label": "B1 trộn, nối tầng",
+  "best_epoch": 17,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "b2_mix",
+  "label": "B2 trộn c23+c40 (nhánh EfficientNet-B4)",
+  "best_epoch": 18,
+  "epochs": 30,
+  "params_m": 76.9,
+  "ms_per_img": 50
+ },
+ {
+  "model": "b2_mix_cascade",
+  "label": "B2 trộn, nối tầng",
+  "best_epoch": 18,
+  "epochs": 30,
+  "params_m": 76.9,
+  "ms_per_img": 50
+ },
+ {
+  "model": "b3_mix",
+  "label": "B3 trộn c23+c40 (đầu biên, chọn e5)",
+  "best_epoch": 5,
+  "epochs": 30,
+  "params_m": 77.19,
+  "ms_per_img": 48
+ },
+ {
+  "model": "b3_mix_cascade",
+  "label": "B3 trộn, nối tầng",
+  "best_epoch": 5,
+  "epochs": 30,
+  "params_m": 77.19,
+  "ms_per_img": 48
+ },
+ {
+  "model": "b3_mix_e30",
+  "label": "B3 trộn, epoch 30 (cuối)",
+  "best_epoch": 30,
+  "epochs": 30,
+  "params_m": 77.19,
+  "ms_per_img": 48
+ },
+ {
+  "model": "b3_mix_e30_cascade",
+  "label": "B3 trộn epoch 30, nối tầng",
+  "best_epoch": 30,
+  "epochs": 30,
+  "params_m": 77.19,
+  "ms_per_img": 48
+ },
+ {
+  "model": "b4_mix",
+  "label": "B4 trộn c23+c40 (nhánh tần số SRM)",
+  "best_epoch": 7,
+  "epochs": 30,
+  "params_m": 77.56,
+  "ms_per_img": 49
+ },
+ {
+  "model": "b4_mix_cascade",
+  "label": "B4 trộn, nối tầng",
+  "best_epoch": 7,
+  "epochs": 30,
+  "params_m": 77.56,
+  "ms_per_img": 49
+ },
+ {
+  "model": "b1_dfd",
+  "label": "B1 + DFD train (FF++ clips 4×8, DFD 14 diễn viên)",
+  "best_epoch": 15,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "b1_mouth",
+  "label": "B1 + DFD + nhánh miệng EfficientNet-B0 (từ b1_dfd e15, 5 epoch)",
+  "best_epoch": 1,
+  "epochs": 5,
+  "params_m": 62.96,
+  "ms_per_img": 25
+ },
+ {
+  "model": "b1_diff",
+  "label": "B1 + mask chênh lệch (từ b1_dfd e15, 2 epoch; vùng tô của demo)",
+  "best_epoch": 2,
+  "epochs": 2,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "mouth_even",
+  "label": "Mô hình miệng EfficientNet-B0 (FF++ 32 khung cách đều), ngưỡng val 0,710",
+  "best_epoch": 6,
+  "epochs": 6,
+  "params_m": 4.01,
+  "ms_per_img": 10
+ },
+ {
+  "model": "cach1_mouth_even",
+  "label": "Cách 1 (demo): b1_dfd (gốc + lật) + miệng mouth_even (gốc + lật), ngưỡng val 0,657",
+  "best_epoch": null,
+  "epochs": null,
+  "params_m": 62.96,
+  "ms_per_img": 34
+ },
+ {
+  "model": "effb4",
+  "label": "Baseline EfficientNet-B4 (cùng dữ liệu b1_dfd), ngưỡng val 0,684",
+  "best_epoch": 3,
+  "epochs": 10,
+  "params_m": 17.55,
+  "ms_per_img": null
+ },
+ {
+  "model": "b1_dfd_even",
+  "label": "B1 + DFD train, FF++ và DFD đều 32 khung cách đều",
+  "best_epoch": 13,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "cach1_b1_dfd_even",
+  "label": "Cách 1 với b1_dfd_even (gốc + lật) + miệng mouth_even (gốc + lật), ngưỡng val 0,610",
+  "best_epoch": null,
+  "epochs": null,
+  "params_m": 62.96,
+  "ms_per_img": 34
+ },
+ {
+  "model": "b1_mix_nocls",
+  "label": "Ablation: B1 trộn, bỏ loss 5 lớp (cls_weight 0)",
+  "best_epoch": 17,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ },
+ {
+  "model": "b1_mix_seed1",
+  "label": "Ablation: B1 trộn, chỉ đổi seed (đo nhiễu)",
+  "best_epoch": 14,
+  "epochs": 30,
+  "params_m": 58.95,
+  "ms_per_img": 24
+ }
+]

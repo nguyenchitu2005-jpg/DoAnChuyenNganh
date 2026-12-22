@@ -33,7 +33,7 @@ EXAMPLES = [('NeuralTextures', '724_725'), ('NeuralTextures', '953_974'),
 def gradcam(model, x):
     """Xác suất giả và bản đồ (N,224,224) chuẩn hoá về [0,1] mỗi ảnh."""
     f = model.net.backbone.forward_with_filtered_kwargs(x).feature_maps[-1]
-    logit = model.bin_head(f.mean((2, 3)))[:, 0]   # như SwinUperNet.forward, cls_pool='gap'
+    logit = model.bin_head(f.mean((2, 3)))[:, 0]   # như SwinUperNet.forward
     g, = torch.autograd.grad(logit.sum(), [f])
     c = F.relu((g.mean((2, 3), keepdim=True) * f).sum(1, keepdim=True))
     c = F.interpolate(c, size=x.shape[2:], mode='bilinear', align_corners=False)[:, 0]

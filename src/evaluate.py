@@ -82,7 +82,6 @@ def load_checkpoint(path, compression='c23', device=None):
                         cnn_branch=cfg.get('cnn_branch'),
                         edge_head=cfg.get('edge_weight', 0) > 0,
                         freq_branch=cfg.get('freq_branch'),
-                        cls_pool=cfg.get('cls_pool', 'gap'),
                         mouth_branch=cfg.get('mouth_branch'))
     model.load_state_dict(ckpt['model'])
     return model.to(device).eval(), cfg, ckpt, device

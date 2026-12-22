@@ -1,6 +1,6 @@
 """Dò ngưỡng kết luận thật/giả mức video (trung bình xác suất giả các frame) cho mô hình đa nhiệm.
 
-Chạy: python src/sweep_cls_threshold.py runs/b1_mix/best.pt [runs/c1_mix/best.pt ...]
+Chạy: python src/sweep_cls_threshold.py runs/b1_mix/best.pt [runs/b4_mix/best.pt ...]
 Chọn ngưỡng có accuracy cân bằng trung bình (val c23, val c40) cao nhất, rồi đo ngưỡng đó
 trên test c23, test c40, DFD. Cột "tốt nhất (tham khảo)" chọn ngưỡng ngay trên chính tập
 đó: chỉ để biết trần, không dùng được thật vì phải nhìn nhãn tập đó.

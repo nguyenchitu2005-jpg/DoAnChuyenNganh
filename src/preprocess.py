@@ -330,7 +330,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--src', default='data/FaceForensics')
     parser.add_argument('--out', default='data/faces')
-    parser.add_argument('--compression', default='c23', choices=['c23', 'c40'])
+    parser.add_argument('--compression', default='c23', choices=['c23', 'c40', 'raw'])
     parser.add_argument('--frames', type=int, default=32)
     parser.add_argument('--scale', type=float, default=1.3)
     parser.add_argument('--size', type=int, default=224)   # Swin-T: 224 = 7 × 32

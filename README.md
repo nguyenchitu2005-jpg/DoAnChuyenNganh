@@ -11,7 +11,7 @@ Kế hoạch chi tiết và lý do chọn kiến trúc: [KE_HOACH.md](KE_HOACH.m
 
 ## Các mô hình
 
-Các mô hình được xây **cộng dồn**: B2 = B1 + nhánh CNN, B3 = B2 + nhánh biên, B4 = B3 + nhánh tần số. So sánh mỗi mô hình với mô hình ngay trước cho biết nhánh vừa thêm đóng góp gì (ablation). C1 là một nhánh rẽ riêng từ B1.
+Các mô hình được xây **cộng dồn**: B2 = B1 + nhánh CNN, B3 = B2 + nhánh biên, B4 = B3 + nhánh tần số. So sánh mỗi mô hình với mô hình ngay trước cho biết nhánh vừa thêm đóng góp gì (ablation).
 
 | Mô hình | Thêm gì | Tham số | ms/ảnh | Config |
 |---|---|---|---|---|
@@ -20,7 +20,6 @@ Các mô hình được xây **cộng dồn**: B2 = B1 + nhánh CNN, B3 = B2 + n
 | B2 | + nhánh CNN EfficientNet-B4 | 76.9M | 50 | `configs/b2_mix.yaml` |
 | B3 | + đầu dự đoán biên vùng giả | 77.2M | 48 | `configs/b3_mix.yaml` |
 | B4 | + nhánh tần số SRM | 77.6M | 49 | `configs/b4_mix.yaml` |
-| C1 | B1 với đầu phân loại gom theo vùng giả | 59.0M | 26 | `configs/c1_mix.yaml` |
 
 Mọi kiến trúc nằm trong [src/models.py](src/models.py); hàm loss nằm trong [src/train.py](src/train.py). Mọi số liệu trong phần này là trên tập test, theo cách đo ở phần [Kết quả trên tập test](#kết-quả-trên-tập-test).
 
@@ -97,20 +96,6 @@ Mọi kiến trúc nằm trong [src/models.py](src/models.py); hàm loss nằm t
 - Chỉ thêm khoảng 0.4M tham số.
 - Kết luận: **nhánh tần số là nhánh giúp tổng quát hoá tốt nhất.**
 
-### C1: B1 ưu tiên phân loại
-
-**Thay đổi so với B1:**
-- **Cách gom đặc trưng cho đầu phân loại.** B1 chỉ lấy trung bình cả ảnh ở tầng 1/32. Vùng giả nhỏ như miệng (NeuralTextures) dễ bị pha loãng.
-  - C1 lấy đặc trưng ở 3 tầng 1/8, 1/16 và 1/32.
-  - Mỗi tầng gom theo 2 cách: trung bình cả ảnh, và trung bình có trọng số theo **mask giả do chính mô hình dự đoán**.
-  - Mask được tách gradient, nên loss phân loại không làm lệch phần tô vùng.
-- **Trọng số loss phân loại** tăng từ 0.5 lên 1.0.
-- **Chọn checkpoint theo acc cân bằng thật/giả trên val**, thay cho điểm tô vùng.
-
-**Tác dụng (so với B1):**
-- Phân loại trên FF++ c23 tốt nhất: acc cân bằng 93.8% → 94.9%, AUC 0.984 → 0.986.
-- IoU c23 giảm 0.873 → 0.853, và DFD không tốt hơn B1.
-
 ## Kết quả trên tập test
 
 Mọi mô hình đều train trộn c23 và c40. Thời gian xử lý đo với ảnh 224×224, batch 1, fp16, trên RTX 3050 Laptop.
@@ -124,21 +109,19 @@ Mọi mô hình đều train trộn c23 và c40. Thời gian xử lý đo với 
 | B2 | 76.9M | 50 | 0.826 | 0.748 | 0.212 | **4.8%** |
 | B3 | 77.2M | 48 | 0.828 | 0.717 | 0.287 | 7.2% |
 | B4 | 77.6M | 49 | 0.848 | 0.752 | **0.403** | 8.1% |
-| C1 | 59.0M | 26 | 0.853 | 0.745 | 0.318 | 8.2% |
 
 **Phân loại thật/giả, đo theo video.** Xác suất giả của một video là trung bình xác suất giả của các khung hình; video bị kết luận giả khi xác suất này lớn hơn 0.5. Tập test FF++ có 140 video thật và 558 video giả, DFD có 363 thật và 3068 giả. Vì số video thật và giả chênh nhau nhiều, bảng dùng **acc cân bằng**, tức trung bình của tỉ lệ nhận đúng video thật và tỉ lệ nhận đúng video giả.
 
 | Mô hình | Acc cân bằng c23 | AUC c23 | Acc cân bằng c40 | AUC c40 | Acc cân bằng DFD | AUC DFD |
 |---|---|---|---|---|---|---|
-| B1 | 93.8% | 0.984 | **88.4%** | **0.956** | 69.5% | 0.807 |
+| B1 | 93.8% | **0.984** | **88.4%** | **0.956** | 69.5% | 0.807 |
 | B2 | 93.6% | 0.981 | 88.1% | 0.950 | 61.9% | 0.722 |
 | B3 | 93.5% | 0.984 | 86.6% | 0.935 | 68.5% | 0.835 |
 | B4 | **95.0%** | 0.982 | 86.3% | 0.946 | **74.3%** | **0.853** |
-| C1 | 94.9% | **0.986** | 87.3% | 0.947 | 68.8% | 0.774 |
 
 **Nhận xét chính**
 
-- Trên FF++, B1 và C1 tốt nhất mà không tăng thời gian chạy.
+- Trên FF++, B1 có IoU và AUC cao nhất ở cả c23 và c40, với cùng thời gian xử lý như baseline.
 - B4 thử chéo trên DFD tốt nhất: IoU 0.403, AUC 0.853. Nhánh tần số SRM giúp mô hình tổng quát hơn.
 - Nhánh EfficientNet (B2) làm thời gian xử lý tăng gấp đôi nhưng không cải thiện độ chính xác.
 - Trên DFD, mọi mô hình nhận đúng trên 90% video thật nhưng chỉ bắt được 26–57% video giả. Mô hình thường bỏ sót deepfake từ nguồn khác FF++.
@@ -233,7 +216,7 @@ Demo cần thư mục `runs/<tên>/` chứa `best.pt`. Thư mục `runs/` không
 ## Cấu trúc thư mục
 
 ```
-configs/          cấu hình từng thí nghiệm (baseline, B1–B4, C1)
+configs/          cấu hình từng thí nghiệm (baseline, B1–B4)
 src/
   preprocess.py   cắt mặt và mask từ video
   build_index.py  danh sách ảnh theo split

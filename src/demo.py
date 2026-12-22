@@ -14,6 +14,8 @@ import glob
 import json
 import os
 import tempfile
+from html import escape
+from pathlib import Path
 
 import cv2
 import gradio as gr
@@ -48,8 +50,9 @@ SEG_RUN = 'b1_diff'      # cách 1 lấy vùng tô từ mô hình này (nếu đ
 # 27/11: runs/mouth (FF++ 4×8 khung liên tiếp, ngưỡng 0,671) → runs/mouth_even (32 khung cách đều)
 MOUTH_RUN = 'runs/mouth_even'
 FUSION_THR = 0.610      # chọn trên FF++ val c23 + c40, mặt và miệng đều chấm gốc + lật (src/mouth_fusion.py, cách B)
+TIMELINE_COLORS = ('#4c78a8', '#f58518', '#e45756', '#72b7b2', '#54a24b')
 # thí nghiệm trung gian, không đưa lên demo (vẫn xem được số trên trang kết quả)
-HIDDEN = {'b1_diff', 'b1_diff2', 'b1_diff30', 'b1_multitask', 'b1_nt', 'b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix', 'c1_mix'}
+HIDDEN = {'b1_diff', 'b1_diff2', 'b1_diff30', 'b1_multitask', 'b1_nt', 'b2_mix', 'b3_mix', 'b3_mix_e30', 'b4_mix'}
 MOUTH_MEDIAN =(71.4, 118.5, 152.3, 198.4)   # khung miệng trung vị (ảnh 224) khi MediaPipe không thấy mặt
 # vị trí khung (x1,y1,x2,y2) trong hàng face_landmarks.analyse: yaw,pitch,roll, miệng, mắt trái, mắt phải, mũi
 REGION_COLS = {'miệng': [3], 'mắt': [7, 11], 'mũi': [15]}
@@ -83,6 +86,8 @@ def list_models():
             c = yaml.safe_load(f)
         if not c.get('multitask') or c.get('mouth_branch'):   # cách 2 cần ảnh 6 kênh: demo chưa hỗ trợ
             continue
+        if c.get('cls_pool', 'gap') != 'gap':   # checkpoint cũ dùng đầu phân loại khác
+            continue
         if run not in labels:   # chưa có trong bảng kết quả: thường là run đang train dở
             with open(os.path.join(os.path.dirname(p), 'history.jsonl'), encoding='utf-8') as f:
                 labels[run] = f'{run} (đang train, đã {sum(1 for _ in f)} epoch)'
@@ -94,6 +99,15 @@ def list_models():
 
 
 MODELS = list_models()
+DEMO_MODEL_LABELS = {
+    FUSION: 'Khuôn mặt + vùng miệng (khuyến nghị)',
+    FACE_RUN: 'Chỉ khuôn mặt',
+}
+DEMO_CHOICES = [(DEMO_MODEL_LABELS[run], label) for label, run in MODELS.items() if run in DEMO_MODEL_LABELS]
+if not DEMO_CHOICES and MODELS:
+    # Cho phép dùng bản B1 + DFD cũ khi chưa có checkpoint của mô hình mới.
+    fallback = next((label for label, run in MODELS.items() if run == 'b1_dfd'), next(iter(MODELS)))
+    DEMO_CHOICES = [(fallback, fallback)]
 _models = {}
 
 
@@ -340,12 +354,30 @@ def predict(crops, model, device, size):
     return np.concatenate(masks), np.concatenate(fake), np.concatenate(cls)
 
 
-def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
+def select_face(faces, frame_width, center_only):
+    """Chọn một mặt đã phát hiện hoặc trả về None nếu không có mặt phù hợp."""
+    if center_only:
+        center = frame_width / 2
+
+        def distance_from_center(face):
+            box, _ = face
+            return abs((box[0] + box[2]) / 2 - center)
+
+        # Tâm khuôn mặt phải nằm trong một phần ba giữa khung hình.
+        candidates = (face for face in faces if distance_from_center(face) <= frame_width / 6)
+        return min(candidates, default=None, key=distance_from_center)
+
+    return max(faces, default=None, key=lambda face: (face[0][2] - face[0][0]) * (face[0][3] - face[0][1]))
+
+
+def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress(), center_only=False):
     """Xử lý một video cho giao diện: phát hiện mặt, chấm từng khung, tô vùng, kết luận cả video,
     và dựng video kết quả, bảng, ảnh mẫu cho các ô đầu ra của Gradio."""
     if not video:
         raise gr.Error('Hãy tải lên một video hoặc chọn một video mẫu.')
-    run_name = MODELS[model_label]
+    run_name = MODELS.get(model_label)
+    if run_name is None:
+        raise gr.Error('Hãy chọn một mô hình có sẵn để phân tích.')
     model, cfg, _, device = get_model(run_name)
     size, thr = cfg['image_size'], cfg['threshold']
     progress(0, desc='Đọc video')
@@ -354,18 +386,22 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
         raise gr.Error('Không đọc được video.')
     progress(0.15, desc='Phát hiện khuôn mặt')
     boxes, ratio = [], []
+    missing_face = 'Không thấy mặt ở giữa' if center_only else 'Không thấy mặt'
     for k in range(0, len(frames), 32):
-        # video thường chỉ có một người: lấy mặt lớn nhất như với video thật lúc train
-        for faces in preprocess.detect_faces(frames[k:k + 32], with_kps=True):
-            if faces:
-                b, p = max(faces, key=lambda t: (t[0][2] - t[0][0]) * (t[0][3] - t[0][1]))
-                boxes.append(b)
-                ratio.append(preprocess.yaw_ratio(p))
-            else:
+        batch = frames[k:k + 32]
+        for frame, faces in zip(batch, preprocess.detect_faces(batch, with_kps=True)):
+            selected = select_face(faces, frame.shape[1], center_only)
+            if selected is None:
                 boxes.append(None)
                 ratio.append(np.inf)
+            else:
+                box, landmarks = selected
+                boxes.append(box)
+                ratio.append(preprocess.yaw_ratio(landmarks))
     found = [i for i, b in enumerate(boxes) if b is not None]
     if not found:
+        if center_only:
+            raise gr.Error('Không tìm thấy khuôn mặt ở vùng giữa video.')
         raise gr.Error('Không tìm thấy khuôn mặt nào trong video.')
     # Chỉ khung mặt chính diện (|yaw| < ~30°, cùng ngưỡng lọc DFD lúc train) được tính vào kết
     # luận và chọn làm khung tiêu biểu: mặt nghiêng, quay lưng (RetinaFace có thể nhận nhầm
@@ -431,7 +467,7 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
                 'Giả' if fake_s[k] >= cut else 'Thật', vn(100 * fake_s[k], 0))
             f = draw_tag(f, text, x1, y1, box_color)
         else:
-            f = draw_tag(f, 'Không thấy mặt', 12, 12, GREY, above=False)
+            f = draw_tag(f, missing_face, 12, 12, GREY, above=False)
         writer.write(f)
     writer.release()
 
@@ -445,12 +481,18 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
             series.append((name, v))
     df = pd.concat([pd.DataFrame({'Thời gian (giây)': t, 'Giá trị (%)': 100 * v, 'Chỉ số': name})
                     for name, v in series]).dropna()
+    color_map = dict(zip((name for name, _ in series), TIMELINE_COLORS))
+    legend_items = ''.join(
+        f'<li><span style="background-color:{color_map[name]}" aria-hidden="true"></span>{escape(name)}</li>'
+        for name in df['Chỉ số'].unique()
+    )
+    legend = f'<ul class="timeline-legend" aria-label="Chú thích màu biểu đồ">{legend_items}</ul>'
 
     fr = np.flatnonzero(frontal)
     gal = fr[pick_frames(fake_s[frontal])]
     # Grad-CAM: khung tiêu biểu + tối đa CAM_FRAMES khung chính diện cách đều (để đo vùng chú ý)
     cams = {}
-    if getattr(model, 'multitask', False) and getattr(model, 'cls_pool', 'gap') == 'gap':
+    if model.multitask:
         progress(0.8, desc='Grad-CAM')
         ks = sorted(set(gal) | set(fr[np.linspace(0, len(fr) - 1, min(CAM_FRAMES, len(fr))).round().astype(int)]))
         cams = dict(zip(ks, gradcam_maps([crops[k] for k in ks], model, device, size)))
@@ -484,9 +526,10 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
     method_label = gr.update(
         visible=bool(is_fake),
         value={CLASS_NAMES[j + 1]: float(methods[j]) for j in range(len(methods))} if is_fake else None)
-    stats = ('{} khung hình đã xử lý · {} khung có mặt, {} khung {}dùng để kết luận · '
+    face_count_label = 'khung có mặt ở giữa' if center_only else 'khung có mặt'
+    stats = ('{} khung hình đã xử lý · {} {}, {} khung {}dùng để kết luận · '
              '{} số đó vượt ngưỡng {}').format(
-        len(frames), len(found), int(frontal.sum()), 'mặt chính diện ' if frontal_only else '',
+        len(frames), len(found), face_count_label, int(frontal.sum()), 'mặt chính diện ' if frontal_only else '',
         pct(float((fake[frontal] >= cut).mean()), 0), vn(100 * cut))
     if run_name == FUSION:
         stats += ('\n\nĐiểm nghi giả = trung bình mô hình cả khuôn mặt ({}) và mô hình chỉ nhìn '
@@ -494,27 +537,40 @@ def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress()):
             FACE_RUN, vn(100 * cut),
             'b1_diff (học vùng thực sự bị sửa)' if os.path.isfile(f'runs/{SEG_RUN}/best.pt') else FACE_RUN)
     if is_fake:
-        stats += ('\n\nKiểu giả mạo bên dưới chỉ là kiểu **gần giống nhất** trong 4 kiểu của FF++; '
+        stats += ('\n\nKiểu giả mạo được hiển thị là kiểu **gần giống nhất** trong 4 kiểu của FF++; '
                   'deepfake từ nguồn khác (vd DFD) có thể không thuộc kiểu nào trong số đó.')
-    return (verdict_card(video_fake, is_fake, cut), why, why_detail, method_label, stats, out_path, df, gallery,
-            reliability(run_name))
+    return (
+        verdict_card(video_fake, is_fake, cut, Path(video).name, DEMO_MODEL_LABELS.get(run_name, model_label)),
+        why, why_detail, method_label, stats, gr.update(value=out_path, visible=True),
+        gr.update(value=df, color_map=color_map), gallery, reliability(run_name),
+        gr.update(value=legend, visible=True),
+    )
 
 
-def verdict_card(p, is_fake, cut=0.5):
-    """Thẻ HTML kết luận cả video: Thật/Giả mạo, mức chắc chắn và thanh điểm có vạch ngưỡng."""
-    color, bg, word = ('#b42318', '#fef3f2', 'Giả mạo') if is_fake else ('#067647', '#ecfdf3', 'Thật')
-    # thanh điểm: vạch đen = ngưỡng kết luận
-    return f'''<div style="border:1px solid {color}33;background:{bg};color:#101828;
-border-radius:12px;padding:16px 20px">
-<div style="font-size:14px;color:#475467">Kết luận cho cả video</div>
-<div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:2px 0 10px">
-<span style="font-size:32px;font-weight:600;color:{color};line-height:1.2">{word}</span>
-<span style="font-size:15px;color:#475467">{certainty(p, cut)}</span></div>
-<div style="position:relative;height:8px;border-radius:4px;background:#e4e7ec">
-<div style="height:100%;width:{100 * p:.1f}%;background:{color};border-radius:4px"></div>
-<div style="position:absolute;top:-4px;left:{100 * cut:.1f}%;width:2px;height:16px;background:#101828"></div></div>
-<div style="display:flex;justify-content:space-between;font-size:14px;margin-top:8px;font-variant-numeric:tabular-nums">
-<span>Điểm nghi giả <b>{points(p, cut)}</b>/100</span><span style="color:#475467">Ngưỡng {vn(100 * cut)}</span></div>
+def verdict_card(p, is_fake, cut, filename, model_label):
+    """Thẻ kết luận cho video vừa được phân tích."""
+    state, word = ('fake', 'Giả mạo') if is_fake else ('real', 'Thật')
+    return f'''<div class="verdict-card {state}" role="status">
+  <div class="verdict-source">
+    <strong>{escape(filename)}</strong>
+    <span>{escape(model_label)}</span>
+  </div>
+  <div class="verdict-readout">
+    <div class="verdict-group">
+      <span>Kết luận của mô hình</span>
+      <strong class="verdict-word">{word}</strong>
+      <span>{certainty(p, cut)}</span>
+    </div>
+    <div class="verdict-group verdict-score">
+      <span>Điểm nghi giả</span>
+      <div><strong>{points(p, cut)}</strong><span> / 100</span></div>
+    </div>
+  </div>
+  <div class="verdict-scale" aria-hidden="true">
+    <div class="verdict-fill" style="width:{100 * p:.1f}%"></div>
+    <div class="verdict-threshold" style="left:{100 * cut:.1f}%"></div>
+  </div>
+  <div class="verdict-threshold-label">Ngưỡng kết luận <b>{vn(100 * cut)}</b>/100</div>
 </div>'''
 
 
@@ -649,69 +705,141 @@ trên ngưỡng ở một đoạn nghĩa là đoạn đó đáng ngờ, kể c�
 filter làm đẹp hoặc từ công cụ ghép mặt mới có thể bị nhận sai.
 '''
 
-CSS = '.gradio-container {max-width: 1200px !important; margin: auto}'
-# xanh mực cho thao tác (nút, ô tick, tab); đỏ / xanh lá chỉ dành cho kết luận giả / thật
-INK_HUE = gr.themes.Color(c50='#eef3f8', c100='#d9e3ee', c200='#b3c6dc', c300='#8aa6c6', c400='#5f84ad',
-                          c500='#3d6693', c600='#2b5079', c700='#213f60', c800='#1a324c', c900='#142739',
-                          c950='#0d1a27')
-THEME = gr.themes.Base(primary_hue=INK_HUE, secondary_hue=INK_HUE, neutral_hue='gray',
-                       font=[gr.themes.Font('Segoe UI'), 'system-ui', 'sans-serif'],   # font máy, có dấu, chạy offline
-                       font_mono=[gr.themes.Font('Consolas'), 'ui-monospace', 'monospace'])
-# Gradio chưa có tiếng Việt: ghi đè chữ của ô tải file (khoá dịch của Gradio, cho cả trình duyệt tiếng Anh)
-UPLOAD_VI = {'upload_text.drop_file': 'Kéo thả video vào đây', 'upload_text.click_to_upload': 'Bấm để chọn file',
-             'common.or': 'hoặc'}
-with gr.Blocks(title='Phát hiện video giả mạo khuôn mặt') as app:
-    gr.Markdown('# Phát hiện video giả mạo khuôn mặt\n'
-                'Tải video lên hoặc chọn video mẫu, rồi bấm **Phân tích**. Mô hình kết luận '
-                'video thật hay giả và tô đỏ vùng mặt nghi bị chỉnh sửa.')
-    with gr.Row(equal_height=False):
-        with gr.Column(scale=4):
-            # ô tải file, không phải trình phát: Chrome không phát được MPEG-4 Part 2,
-            # HEVC (iPhone), H.264 4:4:4 (FF++); OpenCV vẫn đọc được
-            video_in = gr.File(label='Video (mp4, mov, avi…)', file_types=['video'], type='filepath')
+THEME = gr.themes.Base(
+    primary_hue='blue', secondary_hue='blue', neutral_hue='slate',
+    font=['Segoe UI', 'system-ui', 'sans-serif'],
+    font_mono=['Consolas', 'ui-monospace', 'monospace'],
+).set(
+    body_background_fill='#f5f7fa', body_background_fill_dark='#11141a',
+    body_text_color='#17212f', body_text_color_dark='#edf0f5',
+    body_text_color_subdued='#505c6d', body_text_color_subdued_dark='#adb6c4',
+    background_fill_primary='#ffffff', background_fill_primary_dark='#191e26',
+    background_fill_secondary='#f1f4f7', background_fill_secondary_dark='#232a34',
+    border_color_primary='#dce2e9', border_color_primary_dark='#353e4b',
+    block_label_background_fill='#ffffff', block_label_background_fill_dark='#191e26',
+    block_label_text_color='#505c6d', block_label_text_color_dark='#adb6c4',
+    input_shadow='none', input_shadow_dark='none',
+    button_primary_background_fill='#2050aa', button_primary_background_fill_hover='#183f88',
+    button_primary_background_fill_dark='#2050aa', button_primary_background_fill_hover_dark='#183f88',
+    button_primary_text_color='white', button_primary_text_color_dark='white',
+)
+
+UPLOAD_VI = {
+    'upload_text.drop_file': 'Kéo thả video vào đây',
+    'upload_text.click_to_upload': 'chọn tệp',
+    'common.or': 'hoặc',
+}
+
+HEADER = '''
+<header class="demo-header" lang="vi">
+  <h1>Phát hiện deepfake</h1>
+  <p>Kiểm tra dấu hiệu chỉnh sửa khuôn mặt trong video</p>
+</header>
+'''
+
+EMPTY_RESULT = '''
+<div class="result-empty" role="status">
+  <strong>Chưa có kết quả</strong>
+  <p>Chọn video ở phần đầu vào rồi bấm <b>Phân tích video</b></p>
+</div>
+'''
+
+VIDEO_LEGEND = '''
+<div class="video-legend">
+  <span><i class="legend-real"></i> Khung trông thật</span>
+  <span><i class="legend-fake"></i> Khung nghi giả</span>
+  <span><i class="legend-skipped"></i> Mặt nghiêng, bỏ qua</span>
+  <span><i class="legend-mask"></i> Vùng nghi bị sửa</span>
+</div>
+'''
+
+with gr.Blocks(title='Phát hiện deepfake', analytics_enabled=False) as app:
+    gr.HTML(HEADER, padding=False, apply_default_css=False)
+    with gr.Row(equal_height=False, elem_id='workspace'):
+        with gr.Column(scale=3, min_width=300, elem_classes='workspace-card', elem_id='input-panel'):
+            gr.Markdown('## Video đầu vào', elem_classes='section-title')
+            # Dùng File để giữ hỗ trợ các codec OpenCV đọc được mà trình duyệt không phát được.
+            video_in = gr.File(
+                label='Tệp video', file_types=['video'], type='filepath', height=128, elem_id='video-upload',
+            )
             if EXAMPLES:
-                gr.Examples([[p] for p in EXAMPLES], [video_in],
-                            label='Video mẫu từ tập test FF++ và DFD',
-                            example_labels=[(lambda g: EXAMPLE_NAMES.get(g, g))(
-                                os.path.basename(os.path.dirname(os.path.dirname(
-                                    os.path.dirname(p))))) for p in EXAMPLES])
-            model_in = gr.Dropdown(list(MODELS), value=next(iter(MODELS), None),
-                                   label='Mô hình')
-            cascade_in = gr.Checkbox(True, label='Chỉ tô vùng ở khung bị cho là giả',
-                                     info='Giảm tô nhầm trên mặt thật')
-            frontal_in = gr.Checkbox(True, label='Bỏ qua mặt nghiêng',
-                                     info='Mặt quay quá khoảng 30° không được tính vào kết luận và không tô')
-            button = gr.Button('Phân tích', variant='primary', size='lg')
-        with gr.Column(scale=5):
-            verdict_out = gr.HTML('<div style="padding:16px;color:#667085">Kết luận sẽ hiện '
-                                  'ở đây sau khi phân tích</div>')
-            # video là thứ đáng xem nhất: ngay dưới kết luận, không giấu trong tab
-            video_out = gr.Video(label='Khung xanh: thật · đỏ: giả · xám: mặt nghiêng, bỏ qua · '
-                                       'phủ đỏ: vùng nghi bị sửa')
+                gr.Examples(
+                    [[p] for p in EXAMPLES], [video_in], label='Video mẫu',
+                    example_labels=[
+                        EXAMPLE_NAMES.get(Path(p).parents[2].name, Path(p).parents[2].name)
+                        for p in EXAMPLES
+                    ], elem_id='sample-videos',
+                )
+            model_in = gr.Dropdown(
+                choices=DEMO_CHOICES, value=DEMO_CHOICES[0][1] if DEMO_CHOICES else None, label='Mô hình',
+                interactive=len(DEMO_CHOICES) > 1, elem_id='model-input',
+            )
+            with gr.Accordion('Tuỳ chọn phân tích', open=False):
+                center_in = gr.Checkbox(
+                    False, label='Ưu tiên người ở giữa khung hình',
+                    info='Chỉ xét khuôn mặt có tâm nằm trong một phần ba giữa khung hình',
+                )
+                cascade_in = gr.Checkbox(
+                    True, label='Chỉ tô vùng trên khung nghi giả', info='Giảm tô nhầm trên mặt thật',
+                )
+                frontal_in = gr.Checkbox(
+                    True, label='Ưu tiên mặt chính diện',
+                    info='Bỏ qua mặt quay quá khoảng 30° nếu có khung chính diện',
+                )
+            button = gr.Button(
+                'Phân tích video', variant='primary', size='lg', interactive=bool(MODELS),
+                elem_id='analyze-video',
+            )
+            if not MODELS:
+                gr.Markdown('Chưa có mô hình khả dụng. Cần tệp `runs/<tên mô hình>/best.pt`.')
+
+        with gr.Column(scale=7, min_width=360, elem_classes='workspace-card', elem_id='result-panel'):
+            gr.Markdown('## Kết quả phân tích', elem_classes='section-title')
+            verdict_out = gr.HTML(EMPTY_RESULT, padding=False, apply_default_css=False, elem_id='video-verdict')
+            video_out = gr.Video(
+                label='Video đã đánh dấu', interactive=False, visible=False,
+                buttons=['download'], elem_id='result-video',
+            )
+            gr.HTML(VIDEO_LEGEND, padding=False, apply_default_css=False, elem_id='video-legend')
             why_out = gr.Markdown()
-            with gr.Accordion('Cách đọc kết quả', open=False):
-                gr.Markdown(HOW_TO_READ)
-            with gr.Accordion('Chi tiết kỹ thuật', open=False):
-                why_detail_out = gr.Markdown()
-            stats_out = gr.Markdown()
-            method_out = gr.Label(label='Gần giống kiểu giả mạo nào nhất (trong 4 kiểu của FF++)',
-                                  num_top_classes=4, visible=False)
-    with gr.Tabs():
-        with gr.Tab('Khung hình tiêu biểu'):
-            gallery_out = gr.Gallery(
-                label='Mỗi hàng là một khung hình, cách đọc 4 ô ở mục "Cách đọc kết quả"',
-                columns=1, height='auto',
-                object_fit='contain')   # mặc định 'cover' cắt ảnh 3 ô, chỉ còn ô giữa
-        with gr.Tab('Theo thời gian'):
-            plot_out = gr.LinePlot(x='Thời gian (giây)', y='Giá trị (%)', color='Chỉ số',
-                                   label='Điểm nghi giả và diện tích vùng tô theo thời gian',
-                                   y_lim=[0, 100])
-        with gr.Tab('Độ tin cậy của mô hình'):
-            reliab_out = gr.Markdown('Chọn mô hình và phân tích một video để xem.')
-    button.click(run, [video_in, model_in, cascade_in, frontal_in],
-                 [verdict_out, why_out, why_detail_out, method_out, stats_out, video_out, plot_out, gallery_out,
-                  reliab_out])
+
+    with gr.Accordion('Cách đọc kết quả', open=False):
+        gr.Markdown(HOW_TO_READ)
+    with gr.Accordion('Thông tin kỹ thuật', open=False):
+        stats_out = gr.Markdown('Số liệu theo video sẽ hiện sau khi phân tích.')
+        why_detail_out = gr.Markdown()
+        method_out = gr.Label(
+            label='Kiểu giả mạo gần giống nhất trong 4 kiểu của FF++',
+            num_top_classes=4, visible=False,
+        )
+
+    with gr.Column(elem_classes='workspace-card', elem_id='details-panel'):
+        gr.Markdown('## Chi tiết kết quả', elem_classes='section-title')
+        with gr.Tabs(elem_id='result-tabs'):
+            with gr.Tab('Theo thời gian'):
+                plot_out = gr.LinePlot(
+                    x='Thời gian (giây)', y='Giá trị (%)', color='Chỉ số',
+                    label='Điểm nghi giả và diện tích vùng tô', y_lim=[0, 100], height=320,
+                    colors_in_legend=[],
+                )
+                plot_legend_out = gr.HTML(visible=False, padding=False, apply_default_css=False)
+            with gr.Tab('Khung hình tiêu biểu'):
+                gallery_out = gr.Gallery(
+                    label='Ảnh mặt, bản đồ nghi ngờ, vùng tô và Grad-CAM (khi có)',
+                    columns=1, height='auto', object_fit='contain', buttons=['download', 'fullscreen'],
+                )
+            with gr.Tab('Đánh giá mô hình'):
+                reliab_out = gr.Markdown('Phân tích một video để xem kết quả đánh giá của mô hình đã dùng.')
+
+    button.click(
+        run, [video_in, model_in, cascade_in, frontal_in, center_in],
+        [verdict_out, why_out, why_detail_out, method_out, stats_out, video_out, plot_out, gallery_out,
+         reliab_out, plot_legend_out],
+        show_progress_on=verdict_out, scroll_to_output=True,
+    )
 
 if __name__ == '__main__':
-    app.launch(inbrowser=True, css=CSS, theme=THEME, footer_links=[],   # tự mở trình duyệt mặc định
-               i18n=gr.I18n(en=UPLOAD_VI, vi=UPLOAD_VI))
+    app.launch(
+        inbrowser=True, css_paths=[Path(__file__).with_name('demo.css')], theme=THEME,
+        footer_links=[], i18n=gr.I18n(en=UPLOAD_VI, vi=UPLOAD_VI),
+    )
