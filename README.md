@@ -213,6 +213,33 @@ Demo cần thư mục `runs/<tên>/` chứa `best.pt`. Thư mục `runs/` không
 
 **Giới hạn:** mô hình chỉ học từ FF++, gồm video tin tức và 4 kiểu làm giả. Với video quay bằng điện thoại, video có filter hoặc deepfake từ công cụ khác, mô hình dễ bỏ sót, như kết quả trên DFD đã cho thấy.
 
+## Android
+
+Bản debug cho Android 8 trở lên chạy mô hình ngay trên điện thoại, không cần mạng. **Bật camera** để phân tích camera trước ngay trong app. **Chia sẻ màn hình** để phân tích cửa sổ được chọn và hiện nhãn nổi trên cùng điện thoại. Demo Gradio chạy riêng qua `python src/demo.py`.
+
+Mở thư mục `mobile` bằng Android Studio với Android SDK 36, hoặc chạy `cd mobile` rồi `.\gradlew.bat :app:assembleDebug`. APK nằm tại `mobile/app/build/outputs/apk/debug/app-debug.apk`.
+
+1. Chọn **Bật camera** để thử. App chấm tối đa khoảng 5 khung mỗi giây, mỗi lúc một khung. App lấy trung vị điểm hợp lệ trong 3 giây gần nhất, với ít nhất ba khung trải trên tối thiểu nửa giây. Kết luận thay đổi khi điểm nằm liên tục khoảng 0,9 giây trong một vùng. Với ngưỡng mặc định `0,5`, từ 60/100 là **Nghi giả**, đến 40/100 là **Chưa thấy dấu hiệu**, và vùng giữa là **Chưa thể kết luận**.
+2. Với Zalo hoặc Messenger, chọn **Chia sẻ màn hình** và cấp quyền hiển thị trên ứng dụng khác. Quay lại app và chọn **Chia sẻ màn hình** lần nữa để mở hộp thoại hệ thống. Khi Android đưa ra tùy chọn một ứng dụng, hãy chọn riêng ứng dụng gọi video. Chạm nhãn nổi để dừng. Nếu ứng dụng gọi video chặn ghi hình hoặc lớp phủ, khả năng tương thích cần được kiểm tra trên thiết bị thực.
+
+Cả chế độ camera và chia sẻ màn hình vẽ khung quanh khuôn mặt lớn nhất kèm kết luận, và dùng cùng cách tổng hợp. Khung hình được xử lý trong bộ nhớ, không rời khỏi điện thoại.
+
+### Mô hình trên điện thoại
+
+App dùng BlazeFace tìm mặt và ONNX Runtime chấm điểm bằng encoder Swin và đầu nhị phân của `b1_dfd_even`. App vẫn chấm ảnh gốc và ảnh lật ngang. Khi không thấy mặt trên cả khung (mặt nhỏ trên màn hình chia sẻ), app dò lại trên các ô vuông chồng nhau. Việc tìm và cắt mặt bằng hai pipeline có thể cho điểm khác nhau.
+
+Xuất mô hình và chuẩn bị tài nguyên trước khi build APK:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install onnx==1.20.1 onnxruntime==1.24.3
+.\.venv\Scripts\python.exe src/export_mobile.py
+curl.exe -fL https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite -o mobile/app/build/offline-assets/blaze_face_short_range.tflite
+cd mobile
+.\gradlew.bat :app:assembleDebug
+```
+
+Màn hình camera hiện thời gian phản hồi của mỗi khung hình. Để đo tốc độ và điểm với dữ liệu cố định, build thêm `:app:assembleDebugAndroidTest`, cài APK thử nghiệm, đặt `real.jpg` và `fake.jpg` vào thư mục cache của app qua `adb run-as vn.dacn.deepfake`, rồi chạy `adb shell am instrument -w vn.dacn.deepfake.test/vn.dacn.deepfake.MobileBenchmark`.
+
 ## Cấu trúc thư mục
 
 ```

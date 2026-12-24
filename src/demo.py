@@ -33,6 +33,7 @@ import mouth_model
 import preprocess
 from dataset import eval_transform
 from evaluate import load_checkpoint
+from frame_inference import face_square, predict, select_face
 
 MAX_FRAMES = 300       # video dài hơn thì lấy cách đều 300 frame
 SCALE = 1.3            # giống lúc tiền xử lý dữ liệu train
@@ -311,12 +312,6 @@ def read_video(path):
     return frames, fps / step
 
 
-def face_square(box, shape):
-    """Khung cắt mặt như dữ liệu train mới (clips_ff, clips_dfd): nới 1,3 lần rồi dịch vào
-    trong frame để không có dải đen."""
-    return preprocess.inside(preprocess.crop_box(box, SCALE), shape[1], shape[0])
-
-
 def paste_back(prob, box, shape):
     """Ngược với face_square: phóng xác suất của ảnh mặt về khung mặt trên frame gốc."""
     l, t, side = face_square(box, shape)
@@ -327,47 +322,6 @@ def paste_back(prob, box, shape):
     if x2 > x1 and y2 > y1:
         full[y1:y2, x1:x2] = p[y1 - t:y2 - t, x1 - l:x2 - l]
     return full
-
-
-@torch.no_grad()
-def predict(crops, model, device, size):
-    """Mask xác suất (N,H,W), xác suất giả (N,) và xác suất 5 lớp (N,5) cho từng ảnh mặt.
-    Mỗi ảnh chấm 2 lần (gốc và lật ngang) rồi lấy trung bình, như lúc chọn ngưỡng
-    (runs/<mô hình>/tta_median.csv)."""
-    tf = eval_transform(size)
-    masks, fake, cls = [], [], []
-    for k in range(0, len(crops), 32):
-        x = torch.stack([tf(image=cv2.cvtColor(c, cv2.COLOR_BGR2RGB))['image']
-                         for c in crops[k:k + 32]]).to(device)
-        seg_p = b_p = c_p = 0
-        for flip in (False, True):
-            with torch.autocast(device.type, dtype=torch.float16,
-                                enabled=device.type == 'cuda'):
-                seg, b, c = model(torch.flip(x, dims=[3]) if flip else x, with_cls=True)
-            seg = torch.sigmoid(seg.float())[:, 0]
-            seg_p = seg_p + (torch.flip(seg, dims=[2]) if flip else seg) / 2   # lật mask về chỗ cũ
-            b_p = b_p + torch.sigmoid(b.float()) / 2
-            c_p = c_p + torch.softmax(c.float(), 1) / 2
-        masks.append(seg_p.cpu().numpy())
-        fake.append(b_p.cpu().numpy())
-        cls.append(c_p.cpu().numpy())
-    return np.concatenate(masks), np.concatenate(fake), np.concatenate(cls)
-
-
-def select_face(faces, frame_width, center_only):
-    """Chọn một mặt đã phát hiện hoặc trả về None nếu không có mặt phù hợp."""
-    if center_only:
-        center = frame_width / 2
-
-        def distance_from_center(face):
-            box, _ = face
-            return abs((box[0] + box[2]) / 2 - center)
-
-        # Tâm khuôn mặt phải nằm trong một phần ba giữa khung hình.
-        candidates = (face for face in faces if distance_from_center(face) <= frame_width / 6)
-        return min(candidates, default=None, key=distance_from_center)
-
-    return max(faces, default=None, key=lambda face: (face[0][2] - face[0][0]) * (face[0][3] - face[0][1]))
 
 
 def run(video, model_label, cascade, frontal_only=True, progress=gr.Progress(), center_only=False):

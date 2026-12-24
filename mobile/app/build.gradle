@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application' version '9.1.0'
+}
+
+android {
+    namespace = 'vn.dacn.deepfake'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'vn.dacn.deepfake'
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = '0.1'
+        testInstrumentationRunner = 'vn.dacn.deepfake.MobileBenchmark'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets.main.assets.srcDir('build/offline-assets')
+    androidResources.noCompress += ['onnx', 'tflite']
+}
+
+dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3'
+    implementation 'com.google.mediapipe:tasks-vision:0.10.32'
+}

@@ -2,3 +2,7 @@ data/
 __pycache__/
 .venv/
 runs/
+mobile/.gradle/
+mobile/**/build/
+mobile/local.properties
+mobile/.android/
